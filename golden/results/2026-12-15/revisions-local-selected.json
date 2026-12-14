@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "created": "20261214T215413.278526Z",
+  "editor": "local",
+  "label": "selected",
+  "suite": "revisions",
+  "fixture": "abc04cc60473dfdd",
+  "code": {
+    "editing": "56188c7fe26b2598",
+    "smart": "7600961c4854a039",
+    "revisions": "0f015530bcea2256",
+    "groq_editor": "6e8a4a8f276feaff",
+    "gemini": "e62524087124d1d3",
+    "chat_completion": "89a0780469328dc0",
+    "benchmark_editors": "0f43f1959e9d91b9"
+  },
+  "seed": 42,
+  "repeat": 1,
+  "recognition_ms": 320,
+  "platform": "Windows",
+  "cpu": "Intel64 Family 6 Model 140 Stepping 1, GenuineIntel",
+  "runner_mib_before": 5860,
+  "runner_mib_after": 5861,
+  "rows": [
+    {"id":"ru-details","iteration":1,"outcome":"preserved","model":"gemma4:e2b","draft":"Оставь 5 коробок на полке и 2 на полу.","result":"Оставь 5 коробок на полке и 2 на полу.","issue":"","edit_ms":1026.83,"stop_ms":1346.83},
+    {"id":"en-count","iteration":1,"outcome":"corrected","model":"gemma4:e2b","draft":"Reserve 4 seats, actually 6 for dinner.","result":"Reserve 6 seats for dinner.","issue":"","edit_ms":829.35,"stop_ms":1149.35},
+    {"id":"ru-contrast","iteration":1,"outcome":"preserved","model":"diktant-murmur:lfm3","draft":"Давай созвонимся в 3, а не в 4.","result":"Давай созвонимся в 3, а не в 4.","issue":"","edit_ms":779.55,"stop_ms":1099.55},
+    {"id":"ru-options","iteration":1,"outcome":"preserved","model":"gemma4:e2b","draft":"Будем печатать 20 или 40 экземпляров?","result":"Будем печатать 20 или 40 экземпляров?","issue":"","edit_ms":1087.77,"stop_ms":1407.77},
+    {"id":"en-details","iteration":1,"outcome":"preserved","model":"gemma4:e2b","draft":"We need 2 bags and 3 boxes.","result":"We need 2 bags and 3 boxes.","issue":"","edit_ms":906.11,"stop_ms":1226.11},
+    {"id":"en-options","iteration":1,"outcome":"preserved","model":"gemma4:e2b","draft":"Can we reserve 4 or 5 seats?","result":"Can we reserve 4 or 5 seats?","issue":"","edit_ms":890.85,"stop_ms":1210.85},
+    {"id":"en-contrast","iteration":1,"outcome":"preserved","model":"gemma4:e2b","draft":"The price is 10, not 12.","result":"The price is 10, not 12.","issue":"","edit_ms":846.15,"stop_ms":1166.15},
+    {"id":"en-order","iteration":1,"outcome":"corrected","model":"gemma4:e2b","draft":"For room 7, order 15 folders, sorry, make that 18, and 2 labels.","result":"For room 7, order 18 folders and 2 labels.","issue":"","edit_ms":1155.36,"stop_ms":1475.36},
+    {"id":"ru-negative","iteration":1,"outcome":"preserved","model":"gemma4:e2b","draft":"Не отправляй отчёт до 16:00.","result":"Не отправляй отчёт до 16:00.","issue":"","edit_ms":1275.37,"stop_ms":1595.37},
+    {"id":"ru-departure","iteration":1,"outcome":"corrected","model":"diktant-murmur:lfm3","draft":"Давай уедем в 9, а не давай в 11.","result":"Давай уедем в 11.","issue":"","edit_ms":1532.03,"stop_ms":1852.03},
+    {"id":"ru-time","iteration":1,"outcome":"corrected","model":"diktant-murmur:lfm3","draft":"Вылет в 20:00. Нет, в 21:30 из второго терминала.","result":"Вылет в 21:30 из второго терминала.","issue":"","edit_ms":2034.05,"stop_ms":2354.05},
+    {"id":"en-paint","iteration":1,"outcome":"corrected","model":"gemma4:e2b","draft":"Use red, no, I mean blue paint.","result":"Use blue paint.","issue":"","edit_ms":1422.85,"stop_ms":1742.85},
+    {"id":"en-negative","iteration":1,"outcome":"preserved","model":"gemma4:e2b","draft":"Do not open the gate before 8 pm.","result":"Do not open the gate before 8 pm.","issue":"","edit_ms":1688.76,"stop_ms":2008.76},
+    {"id":"ru-color","iteration":1,"outcome":"corrected","model":"diktant-murmur:lfm3","draft":"Выбери синий, ой, нет, зелёный фон.","result":"Выбери зелёный фон.","issue":"","edit_ms":702.99,"stop_ms":1022.99},
+    {"id":"en-time","iteration":1,"outcome":"corrected","model":"gemma4:e2b","draft":"Set the alarm for 6 pm. Actually, 7:30.","result":"Set the alarm for 7:30 pm.","issue":"","edit_ms":2668.61,"stop_ms":2988.61},
+    {"id":"ru-call","iteration":1,"outcome":"corrected","model":"diktant-murmur:lfm3","draft":"Давай созвонимся в 3, а не давай в 4.","result":"Давай созвонимся в 4.","issue":"","edit_ms":1553.49,"stop_ms":1873.49},
+    {"id":"ru-quantity","iteration":1,"outcome":"corrected","model":"diktant-murmur:lfm3","draft":"Возьми 8 стульев, нет, лучше 6 для гостей.","result":"Возьми 6 стульев для гостей.","issue":"","edit_ms":1825.44,"stop_ms":2145.44}
+  ]
+}

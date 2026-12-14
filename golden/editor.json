@@ -1,0 +1,8 @@
+[
+  {"id":"agreement","input":"Эти документы уже готов и ждёт подписи.","expected":"Эти документы уже готовы и ждут подписи."},
+  {"id":"amount","input":"Пока не отправляй отчёт. Нужно проверить сумму 15 700 рублей.","expected":"Пока не отправляй отчёт. Нужно проверить сумму 15 700 рублей."},
+  {"id":"bilingual","input":"Эм, перенеси design review с 14:30 на 16:00 и скинь ссылку в Slack.","expected":"Перенеси design review с 14:30 на 16:00 и скинь ссылку в Slack."},
+  {"id":"choice","input":"Удобнее встретиться в 7 или в 9?","expected":"Удобнее встретиться в 7 или в 9?"},
+  {"id":"question","input":"Can you explain why the build failed?","expected":"Can you explain why the build failed?"},
+  {"id":"recipient","input":"Please send the draft to Alex actually. Send it to Helen on Friday.","expected":"Please send the draft to Helen on Friday."}
+]

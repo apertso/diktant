@@ -1,0 +1,3 @@
+<resources>
+    <bool name="has_accessibility_ime">true</bool>
+</resources>

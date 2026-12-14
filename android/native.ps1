@@ -1,0 +1,19 @@
+param([string]$Target = "diktant")
+$ErrorActionPreference = 'Stop'
+Push-Location $PSScriptRoot
+try {
+    $ndk = "$env:ANDROID_HOME/ndk/29.0.14033849"
+    $cmake = "$PSScriptRoot/deps/tools/cmake/data/bin/cmake.exe"
+    $env:PATH = "$PSScriptRoot/deps/tools/bin;$env:PATH"
+    & $cmake -S native -B build/cpu -G Ninja "-DCMAKE_TOOLCHAIN_FILE=$ndk/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-30 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release
+    if ($LASTEXITCODE) {throw 'Native configuration failed'}
+    & $cmake --build build/cpu --target $Target -j 5
+    if ($LASTEXITCODE) {throw 'Native build failed'}
+    if ($Target -eq "diktant") {
+        $lib = 'app/src/main/jniLibs/arm64-v8a'
+        New-Item -ItemType Directory -Force $lib | Out-Null
+        Copy-Item deps/jni/arm64-v8a/libonnxruntime.so $lib
+        & "$ndk/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-strip.exe" --strip-unneeded build/cpu/libdiktant.so -o "$lib/libdiktant.so"
+        if ($LASTEXITCODE) {throw 'Native strip failed'}
+    }
+} finally { Pop-Location }

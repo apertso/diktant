@@ -1,0 +1,14 @@
+[
+  {"id":"en-storm","input":"Both shelters is open until noon.","expected":"Both shelters are open until noon."},
+  {"id":"en-circle","input":"Draw a circle with a radius of 12 cm, sorry, make that 14 cm.","expected":"Draw a circle with a radius of 14 cm."},
+  {"id":"en-island","input":"I think we should sail. Around the island. Before it gets dark.","expected":"I think we should sail around the island before it gets dark."},
+  {"id":"en-risk","input":"I don't think the glass is cracked. Could you check?","expected":"I don't think the glass is cracked. Could you check?"},
+  {"id":"en-context2","input":"One scale measures grams and the other measures ounces.","expected":"One scale measures grams and the other measures ounces."},
+  {"id":"en-remind","input":"Please close the door. And please remember to close it again after lunch.","expected":"Please close the door. And please remember to close it again after lunch."},
+  {"id":"ru-bricks","input":"На площадке лежит лежит куча кирпичей.","expected":"На площадке лежит куча кирпичей."},
+  {"id":"ru-move","input":"Выход на маршрут в 6:20. Нет, в 7:10 от пристани.","expected":"Выход на маршрут в 7:10 от пристани."},
+  {"id":"ru-calendar","input":"Напомни про ремонт в среду, ой, нет, в пятницу.","expected":"Напомни про ремонт в пятницу."},
+  {"id":"ru-maybe","input":"Я, наверное, не успею к началу экскурсии.","expected":"Я, наверное, не успею к началу экскурсии."},
+  {"id":"mix-task2","input":"Добавь команду Reset zoom в меню View.","expected":"Добавь команду Reset zoom в меню View."},
+  {"id":"mix-credit","input":"На экране написано «Game over». Кто победил?","expected":"На экране написано «Game over». Кто победил?"}
+]

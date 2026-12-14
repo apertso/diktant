@@ -1,0 +1,7 @@
+.venv/
+.bench/
+.ruff_cache/
+__pycache__/
+*.py[cod]
+*.wav
+!golden/audio/*.wav

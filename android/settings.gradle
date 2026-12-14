@@ -1,0 +1,3 @@
+dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+rootProject.name = 'Diktant'
+include ':app'

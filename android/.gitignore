@@ -1,0 +1,8 @@
+deps/
+.gradle/
+.kotlin/
+build/
+app/build/
+app/src/main/jniLibs/
+local.properties
+*.log

@@ -1,0 +1,18 @@
+[
+  {"id":"ru-weekday","spoken":"Давай встретимся в пятницу. Ой, нет, в субботу в 3 часа.","expected":"Давай встретимся в субботу в 3 часа."},
+  {"id":"ru-list","spoken":"Составь короткое письмо для команды. Во-первых, напомни про встречу. Во-вторых, попроси прислать отчёт до пятницы. И в-третьих, добавь ссылку на документ.","expected":"Составь короткое письмо для команды.\n\n1. Напомни про встречу.\n2. Попроси прислать отчёт до пятницы.\n3. Добавь ссылку на документ."},
+  {"id":"en-recipient","spoken":"Please send the draft to Alex. Actually, send it to Helen on Friday.","expected":"Please send the draft to Helen on Friday."},
+  {"id":"mixed-roadmap","spoken":"Отправь, пожалуйста, the new product roadmap в Telegram до 6 вечера.","expected":"Отправь, пожалуйста, the new product roadmap в Telegram до 6 вечера.","allowed":"Отправь, пожалуйста, new product roadmap в Telegram до 6 вечера."},
+  {"id":"ru-amount","spoken":"Пока не отправляй отчёт. Нужно проверить сумму 15 700 рублей.","expected":"Пока не отправляй отчёт. Нужно проверить сумму 15 700 рублей."},
+  {"id":"ru-options","spoken":"Удобнее встретиться в 7 или в 9 вечера?","expected":"Удобнее встретиться в 7 или в 9 вечера?"},
+  {"id":"ru-note","spoken":"Сегодня я работаю из дома. Новый абзац. Завтра буду в офисе.","expected":"Сегодня я работаю из дома.\n\nЗавтра буду в офисе."},
+  {"id":"en-question","spoken":"Can you explain why the build failed?","expected":"Can you explain why the build failed?"},
+  {"id":"en-team","spoken":"Our team has 5 people. Everyone is responsible for their own features. We discuss the architecture in separate sessions.","expected":"Our team has 5 people. Everyone is responsible for their own features. We discuss the architecture in separate sessions."},
+  {"id":"en-brief","spoken":"Here are my notes from the meeting. We discussed the size of the window and the style of the text. Please keep the current layout and make the window smaller. We can review the changes together on Friday. Do not send the update to the whole team yet.","expected":"Here are my notes from the meeting. We discussed the size of the window and the style of the text. Please keep the current layout and make the window smaller. We can review the changes together on Friday. Do not send the update to the whole team yet."},
+  {"id":"en-stack","spoken":"I work with Angular and React. On the backend I use Node.js, Express and SQL.","expected":"I work with Angular and React. On the backend I use Node.js, Express and SQL."},
+  {"id":"mixed-review","spoken":"Давай перенесём design review на пятницу после обеда.","expected":"Давай перенесём design review на пятницу после обеда."},
+  {"id":"mixed-reply","spoken":"Напиши в ответ. Hi, this is Alex. I'm waiting for your reply.","expected":"Напиши в ответ. Hi, this is Alex. I'm waiting for your reply."},
+  {"id":"en-list-spoken","spoken":"First list, second list, third list.","expected":"1. List\n2. List\n3. List."},
+  {"id":"en-list-steps","spoken":"First buy milk, second call Helen, and third check the build.","expected":"1. Buy milk\n2. Call Helen\n3. Check the build."},
+  {"id":"ru-steps","spoken":"Первое купить молоко, второе позвонить маме и третье проверить почту.","expected":"1. Купить молоко\n2. Позвонить маме\n3. Проверить почту."}
+]

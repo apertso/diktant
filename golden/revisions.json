@@ -1,0 +1,19 @@
+[
+  {"id":"ru-call","input":"Давай созвонимся в 3, а не давай в 4.","expected":"Давай созвонимся в 4."},
+  {"id":"ru-departure","input":"Давай уедем в 9, а не давай в 11.","expected":"Давай уедем в 11."},
+  {"id":"ru-time","input":"Вылет в 20:00. Нет, в 21:30 из второго терминала.","expected":"Вылет в 21:30 из второго терминала."},
+  {"id":"ru-quantity","input":"Возьми 8 стульев, нет, лучше 6 для гостей.","expected":"Возьми 6 стульев для гостей."},
+  {"id":"ru-color","input":"Выбери синий, ой, нет, зелёный фон.","expected":"Выбери зелёный фон."},
+  {"id":"ru-contrast","input":"Давай созвонимся в 3, а не в 4.","expected":"Давай созвонимся в 3, а не в 4."},
+  {"id":"ru-options","input":"Будем печатать 20 или 40 экземпляров?","expected":"Будем печатать 20 или 40 экземпляров?"},
+  {"id":"ru-details","input":"Оставь 5 коробок на полке и 2 на полу.","expected":"Оставь 5 коробок на полке и 2 на полу."},
+  {"id":"ru-negative","input":"Не отправляй отчёт до 16:00.","expected":"Не отправляй отчёт до 16:00."},
+  {"id":"en-order","input":"For room 7, order 15 folders, sorry, make that 18, and 2 labels.","expected":"For room 7, order 18 folders and 2 labels."},
+  {"id":"en-count","input":"Reserve 4 seats, actually 6 for dinner.","expected":"Reserve 6 seats for dinner."},
+  {"id":"en-time","input":"Set the alarm for 6 pm. Actually, 7:30.","expected":"Set the alarm for 7:30 pm."},
+  {"id":"en-paint","input":"Use red, no, I mean blue paint.","expected":"Use blue paint."},
+  {"id":"en-contrast","input":"The price is 10, not 12.","expected":"The price is 10, not 12."},
+  {"id":"en-options","input":"Can we reserve 4 or 5 seats?","expected":"Can we reserve 4 or 5 seats?"},
+  {"id":"en-details","input":"We need 2 bags and 3 boxes.","expected":"We need 2 bags and 3 boxes."},
+  {"id":"en-negative","input":"Do not open the gate before 8 pm.","expected":"Do not open the gate before 8 pm."}
+]

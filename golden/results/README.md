@@ -1,0 +1,59 @@
+# Editor experiments
+
+Use the [benchmark instructions](../README.md#comparing-whole-message-editors) to collect a new run. Keep paired reports in a dated folder. Add a decision entry with the conditions, tradeoffs and unresolved failures. Leave earlier reports intact.
+
+## 15 December 2026 · Whole-message editing on Windows
+
+**Decision.** Use Gemma 4 E2B for ordinary dictation in both languages. Reserve Murmur LFM3 for likely self-corrections in Russian and mixed speech. Keep one model per take, the existing retry limits and the original draft. Keep Qwen 3.8 27B for optional Groq editing.
+
+The original router sent every Cyrillic draft to LFM3. With the new prompts that policy scored 30/40 on development. [Gemma alone](2026-12-15/development-gemma-single.json) scored 34/40 and [LFM3 alone](2026-12-15/development-lfm3-single.json) scored 29/40. Gemma [missed three Russian restarts](2026-12-15/revisions-gemma-single.json) in the separate 17-case suite. The [selected policy](2026-12-15/revisions-local-selected.json) retained all nine corrections and eight controls with no rejections or timeouts. Its development score was one below Gemma alone. Both models together occupied about 5,861 MiB when resident. Requiring both remains a cost of handling those restarts.
+
+**What worked.** Separating the draft from the output cue helped Gemma keep requests as text. Using a different short instruction for revisions preserved questions and final choices. Removing example conversations reduced context and eliminated the opportunity to copy a sample. The native LFM3 format stayed in place. For Groq, keeping both views helped with broken sentences and words recognized in the wrong alphabet. Asking for only the text field on clean input reduced invalid correction metadata. A general quotation check blocks unsupported changes that a plausible replacement pair could otherwise pass.
+
+### Paired runs
+
+The [development cases](../development.json) include exploratory examples. The [holdout](../holdout.json) was written separately before selecting the final policy. It was also used to check an intermediate candidate. Retire it to regression coverage after this session and bring fresh cases to the next optimization. No targets were changed to fit replies.
+
+Every row links to the underlying trials. The two latency columns give simulated Stop-to-result times in milliseconds, including failures. Local editors ran once per case. Groq ran twice in shuffled order. Repetitions test consistency. The same 320 ms recognition allowance and seed 42 were used throughout. There were no provider or editor errors in these paired runs.
+
+| Suite and path | Exact | Corrected | Preserved | Missed | Unexpected | Rejected | Timed out | Median | p95 | Exact ≤1 s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| [Development · local before](2026-12-15/development-local-original.json) | 20/40 | 11 | 9 | 3 | 12 | 5 | 0 | 2403 | 3621 | 0 |
+| [Development · local after](2026-12-15/development-local-selected.json) | 33/40 | 13 | 20 | 1 | 3 | 3 | 0 | 1794 | 3938 | 0 |
+| [Holdout · local before](2026-12-15/holdout-local-original.json) | 20/32 | 8 | 12 | 1 | 6 | 5 | 0 | 2533 | 5860 | 0 |
+| [Holdout · local after](2026-12-15/holdout-local-selected.json) | 26/32 | 11 | 15 | 1 | 2 | 3 | 0 | 1859 | 4923 | 0 |
+| [Development · Groq before](2026-12-15/development-groq-original.json) | 60/80 | 34 | 26 | 0 | 6 | 14 | 0 | 532 | 657 | 60 |
+| [Development · Groq after](2026-12-15/development-groq-selected.json) | 73/80 | 35 | 38 | 0 | 0 | 7 | 0 | 517 | 627 | 73 |
+| [Holdout · Groq before](2026-12-15/holdout-groq-original.json) | 50/64 | 25 | 25 | 0 | 4 | 8 | 2 | 547 | 714 | 50 |
+| [Holdout · Groq after](2026-12-15/holdout-groq-selected.json) | 55/64 | 25 | 30 | 0 | 2 | 6 | 1 | 541 | 693 | 55 |
+
+**Regressions and limits.** No local case lost an exact match, though development p95 increased. The local holdout still had a missed bilingual agreement error, two punctuation or case deviations and three rejections. Neither local run reached the one-second target with the simulated recognition delay. Groq lost one trial on a Russian question fragment that became a statement and another on an English word correction that timed out. Both kept the source. Its two unexpected holdout edits repaired agreement but changed punctuation and capitalization. Both runs rejected two quoted corrections per pass. The model still needs improvement on quoted speech. Local preprocessing had already corrected three development cases before model evaluation.
+
+**Fresh check.** After freezing the two Windows policies, I wrote [12 further messages](../audit.json) on unrelated topics. Local matches went from 8 to 11. The selected policy corrected four drafts, preserved seven and rejected one correct edit involving a repeated measurement unit. Local cleanup had already resolved one weekday change. Both Groq runs corrected six, preserved five and changed the punctuation of one reminder. Neither path timed out. These checks are separate from the table. They can now be replayed with `--suite audit`.
+
+Two real-time WAV spot checks also preserved their drafts. The English question took 679 ms from Stop with Groq. The mixed review took about 1.50 s with local editing, including 302 ms for recognition. These individual timings exclude insertion.
+
+Compare saved results without Ollama or a network connection from the project root.
+
+```powershell
+$runs = "golden/results/2026-12-15"
+.\.venv\Scripts\python.exe benchmark_editors.py --compare "$runs/holdout-local-original.json" "$runs/holdout-local-selected.json"
+```
+
+### Screening alternatives
+
+The initial screen used 22 short synthetic cases, 11 needing edits and 11 controls. All local models ran on the same i7-1165G7 CPU through Ollama with three threads, a 4,096-token context and temperature zero. Each used its own input format, one attempt and the same local revision checks. Chat models used an early prompt. The cold column measures the first short request after unloading the runner. The median excludes that request and recognition. Memory is the sampled llama-server working set in MiB with one runner loaded. Machine load varied and model files could still be in the OS cache. Use this screen to shortlist candidates. The paired runs above use the full application path.
+
+| Model | Exact | Corrected | Preserved | Missed | Unexpected | Rejected | Errors | Cold s | Median s | MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Spokenly Cleanup 1 | 10 | 3 | 7 | 3 | 4 | 5 | 0 | 1.60 | 0.56 | 1196 |
+| Murmur Qwen3.5 0.8B | 12 | 5 | 7 | 3 | 2 | 5 | 0 | 2.23 | 1.03 | 666 |
+| Qwen3 1.7B | 8 | 2 | 6 | 7 | 3 | 4 | 0 | 3.30 | 1.30 | 1814 |
+| Gemma 4 E2B | 13 | 9 | 4 | 0 | 3 | 6 | 0 | 5.45 | 1.55 | 4654 |
+| Qwen3.5 0.8B | 2 | 1 | 1 | 2 | 9 | 7 | 2 | 6.00 | 1.99 | 1545 |
+| Granite 4 3B | 10 | 6 | 4 | 0 | 6 | 6 | 0 | 6.82 | 2.00 | 2383 |
+| Murmur LFM3 1.7B | 14 | 8 | 6 | 1 | 3 | 4 | 0 | 2.79 | 2.24 | 1144 |
+| Girgur 2B | 12 | 6 | 6 | 1 | 4 | 5 | 0 | 3.61 | 2.40 | 1335 |
+| Murmur Qwen3.5 2B | 12 | 6 | 6 | 2 | 3 | 5 | 0 | 3.71 | 2.51 | 1335 |
+
+No local screen timed out. Spokenly completed 21 of 22 calls under one second but corrected only three messages. Two Groq models, Qwen 3.6 and 3.8 27B, each matched 19/22 with the same exploratory prompt and the same three misses. The small median difference (524 and 552 ms from simulated Stop) did not justify switching. Gemini returned quota errors on 22 of 40 attempts in a separate terminal trial, so it was excluded from ranking. The runner now stops a cloud sweep on provider error.
