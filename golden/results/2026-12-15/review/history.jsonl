@@ -1,0 +1,53 @@
+{"mode": "history", "seed": 125, "fixture": "97b90f6ffb301de5", "recognition_ms": 320, "prompts": {}, "deadline_ms": 940, "review_ms": 3000, "instructions": "9ba154aa55af5a0d"}
+{"id": "ru-ceremony-keep", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 950.38, "edit_ms": 626.59, "review_ms": 1926.8, "review_outcome": "preserved", "level": 2, "words": 152, "issue": "Polish timed out"}
+{"id": "ru-ceremony-edit", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 942.11, "edit_ms": 620.53, "review_ms": 1099.46, "review_outcome": "corrected", "level": 2, "words": 153, "issue": "Polish timed out"}
+{"id": "ru-grammar-4", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 944.7, "edit_ms": 622.85, "review_ms": 1301.03, "review_outcome": "missed", "level": 2, "words": 150, "issue": "Polish timed out"}
+{"id": "mix-brush-keep", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 549.48, "edit_ms": 227.74, "level": 0, "words": 9}
+{"id": "ru-join-4", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 952.88, "edit_ms": 631.41, "review_ms": 1174.75, "review_outcome": "corrected", "level": 2, "words": 151, "issue": "Polish timed out"}
+{"id": "ru-towels-keep", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 668.4, "edit_ms": 346.41, "level": 0, "words": 17}
+{"id": "mix-bakery-edit", "model": "qwen/qwen3.8-27b", "outcome": "missed", "stop_ms": 737.13, "edit_ms": 415.34, "level": 2, "words": 151}
+{"id": "ru-flowers-keep", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 546.68, "edit_ms": 225.35, "level": 0, "words": 15}
+{"id": "mix-revision-5", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 944.52, "edit_ms": 622.69, "review_ms": 1300.5, "review_outcome": "corrected", "level": 3, "words": 214, "issue": "Polish timed out"}
+{"id": "mix-revision-4", "model": "qwen/qwen3.8-27b", "outcome": "rejected", "stop_ms": 831.48, "edit_ms": 510.36, "level": 2, "words": 150, "issue": "Rewrite rejected · missing English words"}
+{"id": "ru-grammar-5", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 947.13, "edit_ms": 626.17, "review_ms": 1178.52, "review_outcome": "corrected", "level": 3, "words": 214, "issue": "Polish timed out"}
+{"id": "ru-revision-4", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 949.41, "edit_ms": 627.68, "review_ms": 963.95, "review_outcome": "corrected", "level": 2, "words": 151, "issue": "Polish timed out"}
+{"id": "en-fabric-edit", "model": "qwen/qwen3.8-27b", "outcome": "rejected", "stop_ms": 611.77, "edit_ms": 290.38, "level": 0, "words": 27, "issue": "Rewrite rejected · singular or plural changed"}
+{"id": "en-parcel-edit", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 745.6, "edit_ms": 424.12, "level": 1, "words": 91}
+{"id": "mix-join-4", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 954.83, "edit_ms": 633.41, "review_ms": 1028.24, "review_outcome": "corrected", "level": 2, "words": 149, "issue": "Polish timed out"}
+{"id": "en-grammar-4", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 953.08, "edit_ms": 631.01, "review_ms": 1029.17, "review_outcome": "corrected", "level": 2, "words": 177, "issue": "Polish timed out"}
+{"id": "en-revision-4", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 952.23, "edit_ms": 630.47, "review_ms": 984.91, "review_outcome": "corrected", "level": 2, "words": 177, "issue": "Polish timed out"}
+{"id": "mix-choice-keep", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 580.66, "edit_ms": 259.46, "level": 0, "words": 15}
+{"id": "en-garden-edit", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 824.65, "edit_ms": 503.16, "level": 2, "words": 153}
+{"id": "mix-floor-edit", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 944.41, "edit_ms": 623.5, "review_ms": 944.44, "review_outcome": "corrected", "level": 0, "words": 13, "issue": "Polish timed out"}
+{"id": "mix-brush-edit", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 575.94, "edit_ms": 254.54, "level": 0, "words": 14}
+{"id": "en-parcel-keep", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 659.08, "edit_ms": 338.07, "level": 1, "words": 85}
+{"id": "mix-keep-5", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 946.27, "edit_ms": 624.61, "review_ms": 1176.51, "review_outcome": "preserved", "level": 3, "words": 215, "issue": "Polish timed out"}
+{"id": "en-join-4", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 893.73, "edit_ms": 572.36, "level": 2, "words": 176}
+{"id": "mix-grammar-5", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 947.92, "edit_ms": 625.85, "review_ms": 1243.31, "review_outcome": "missed", "level": 3, "words": 216, "issue": "Polish timed out"}
+{"id": "en-join-5", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 950.81, "edit_ms": 629.24, "review_ms": 1056.51, "review_outcome": "corrected", "level": 3, "words": 241, "issue": "Polish timed out"}
+{"id": "ru-keep-5", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 953.24, "edit_ms": 631.83, "review_ms": 1162.83, "review_outcome": "preserved", "level": 3, "words": 220, "issue": "Polish timed out"}
+{"id": "en-fabric-keep", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 715.71, "edit_ms": 394.26, "level": 0, "words": 27}
+{"id": "ru-flowers-edit", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 610.87, "edit_ms": 289.7, "level": 0, "words": 16}
+{"id": "mix-join-5", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 942.29, "edit_ms": 620.78, "review_ms": 1195.8, "review_outcome": "corrected", "level": 3, "words": 213, "issue": "Polish timed out"}
+{"id": "ru-keep-4", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 949.19, "edit_ms": 628.2, "review_ms": 1085.5, "review_outcome": "preserved", "level": 2, "words": 156, "issue": "Polish timed out"}
+{"id": "mix-hotel-edit", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 691.91, "edit_ms": 370.27, "level": 1, "words": 89}
+{"id": "mix-floor-keep", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 499.4, "edit_ms": 177.79, "level": 0, "words": 10}
+{"id": "ru-train-keep", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 800.24, "edit_ms": 478.33, "level": 1, "words": 82}
+{"id": "ru-revision-5", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 942.17, "edit_ms": 620.82, "review_ms": 1359.35, "review_outcome": "corrected", "level": 3, "words": 215, "issue": "Polish timed out"}
+{"id": "mix-quote-keep", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 623.58, "edit_ms": 302.56, "level": 0, "words": 12}
+{"id": "en-keep-5", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 951.73, "edit_ms": 630.16, "review_ms": 1255.4, "review_outcome": "preserved", "level": 3, "words": 244, "issue": "Polish timed out"}
+{"id": "en-direct-keep", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 598.89, "edit_ms": 277.08, "level": 0, "words": 19}
+{"id": "mix-hotel-keep", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 746.17, "edit_ms": 424.56, "level": 1, "words": 89}
+{"id": "en-revision-5", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 951.74, "edit_ms": 630.28, "review_ms": 1330.07, "review_outcome": "corrected", "level": 3, "words": 242, "issue": "Polish timed out"}
+{"id": "ru-join-5", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 943.16, "edit_ms": 621.14, "review_ms": 1271.75, "review_outcome": "corrected", "level": 3, "words": 215, "issue": "Polish timed out"}
+{"id": "mix-keep-4", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 874.5, "edit_ms": 553.16, "level": 2, "words": 151}
+{"id": "ru-train-edit", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 782.04, "edit_ms": 460.37, "level": 1, "words": 86}
+{"id": "en-garden-keep", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 943.28, "edit_ms": 621.73, "review_ms": 974.55, "review_outcome": "preserved", "level": 2, "words": 153, "issue": "Polish timed out"}
+{"id": "en-grammar-5", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 953.34, "edit_ms": 631.36, "review_ms": 1041.49, "review_outcome": "corrected", "level": 3, "words": 242, "issue": "Polish timed out"}
+{"id": "en-stage-keep", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 568.74, "edit_ms": 246.95, "level": 0, "words": 19}
+{"id": "ru-towels-edit", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 594.96, "edit_ms": 273.23, "level": 0, "words": 21}
+{"id": "ru-alternatives-keep", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 488.93, "edit_ms": 167.67, "level": 0, "words": 14}
+{"id": "mix-bakery-keep", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 743.74, "edit_ms": 421.52, "level": 2, "words": 151}
+{"id": "en-stage-edit", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 550.3, "edit_ms": 229.18, "level": 0, "words": 25}
+{"id": "en-keep-4", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 888.52, "edit_ms": 566.74, "level": 2, "words": 179}
+{"id": "mix-grammar-4", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 941.89, "edit_ms": 620.23, "review_ms": 964.24, "review_outcome": "missed", "level": 2, "words": 152, "issue": "Polish timed out"}

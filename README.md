@@ -49,7 +49,9 @@ Checks cover changes to questions, digits, uncertainty, offers of help and who w
 
 After Stop, the desktop app can open the connection to Groq while local recognition finishes. Groq receives the editing instructions and two views of the current dictation in one request. One is the original transcript. The other shows the same words in lowercase with sentence punctuation removed to reduce errors from pauses. The model interprets corrections and joins fragments. Local checks can reject the edit. They never rewrite it. Audio, history and dictionary entries stay local. Dictionary replacements run after the edit. API charges may apply. **Esc** discards the result but cannot retract a request already sent.
 
-Diktant makes at most one request with reasoning disabled. It stops waiting for a rewrite 940 ms after Stop, including time spent finishing speech recognition. If the time is up, the key is missing, the request fails, a check rejects the edit or the draft exceeds 3,500 characters, Diktant keeps the original transcript. Your dictionary still applies to the result. Speech recognition itself and insertion into another app can take longer than one second.
+Diktant makes at most one request with reasoning disabled. The deadline for automatic editing is 940 ms after Stop, including time spent finishing speech recognition. If the time is up, the key is missing, the request fails, a check rejects the edit or the draft exceeds 3,500 characters, Diktant keeps the original transcript. Your dictionary still applies to the result. Speech recognition itself and insertion into another app can take longer than one second.
+
+**Late edits on Windows.** If the request is already in progress, the desktop app can use its reply for up to three seconds from Stop. Open **Home → Recent dictations** to review a checked **Groq suggestion** under the draft. Choose **Copy suggestion** to copy it. A late reply never overwrites inserted text or changes the clipboard on its own. The usual copy button still copies the delivered draft. Deleting the entry drops its pending suggestion. The terminal keeps the original 940 ms cutoff.
 
 ### Clipboard and history
 

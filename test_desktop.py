@@ -5,7 +5,7 @@ import json
 import os
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 enabled = sys.platform == "win32" and importlib.util.find_spec("PySide6") is not None
 
@@ -466,6 +466,70 @@ class DesktopWidgetTests(unittest.TestCase):
             self.assertGreater(row.height(), 2 * row.fontMetrics().height())
             self.assertGreaterEqual(row.viewport().height(), row.document().size().height())
 
+    def test_suggestion_follows_its_row_and_copy_is_manual(self):
+        from concurrent.futures import Future
+        from time import perf_counter
+
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QPushButton
+
+        from desktop.controls import RowText
+        from desktop.engine import Draft
+        from smart import GroqReview
+
+        h = self.home()
+        review = GroqReview(perf_counter())
+        review.job = Future()
+        raw = "Those lights is on in the lodge."
+        draft = Draft(raw, raw, 3, notice="Polish timed out", review=review, review_terms={"lodge": "Lodge"})
+        with patch.object(h, "copy") as copy:
+            h.add_entry(draft)
+            h.add_entry(Draft("Следующая запись.", "Следующая запись.", 1))
+            review.job.set_result(("Those lights are on in the lodge.", ""))
+            QTest.qWait(170)
+            self.assertIsNone(draft.review)
+            self.assertEqual((draft.original, draft.text), (raw, raw))
+            first = h.listing.itemAt(0).widget()
+            second = h.listing.itemAt(1).widget()
+            self.assertEqual(len(first.findChildren(RowText)), 1)
+            expected = "Those lights are on in the Lodge."
+            self.assertEqual([w.toPlainText() for w in second.findChildren(RowText)], [raw, expected])
+            copy.assert_not_called()
+            next(b for b in second.findChildren(QPushButton) if b.text() == "Copy suggestion").click()
+            copy.assert_called_once_with(expected)
+            next(b for b in second.findChildren(QPushButton) if b.accessibleName() == "Copy").click()
+            copy.assert_called_with(raw)
+
+    def test_removed_unchanged_or_rejected_reviews_never_add_a_suggestion(self):
+        from concurrent.futures import Future
+        from time import perf_counter
+
+        from PySide6.QtWidgets import QPushButton
+
+        from desktop.controls import RowText
+        from desktop.engine import Draft
+        from smart import GroqReview
+
+        h = self.home()
+        raw = "Please wait."
+        for outcome in [(raw, ""), ("Please leave.", "Rewrite rejected · missing details"), None]:
+            review = GroqReview(perf_counter())
+            review.job = Future()
+            if outcome:
+                review.job.set_result(outcome)
+            draft = Draft(raw, raw, 1, review=review)
+            h.add_entry(draft)
+            row = h.listing.itemAt(0).widget()
+            self.assertEqual(len(row.findChildren(RowText)), 1)
+            self.assertFalse(any(b.text() == "Copy suggestion" for b in row.findChildren(QPushButton)))
+            h.remove_entry(0)
+            self.assertIsNone(draft.review)
+            if not outcome:
+                self.assertTrue(review.abort.is_set())
+                review.job.set_result(("Please wait for me.", ""))
+                self.app.processEvents()
+                self.assertFalse(h.entries)
+
 
 @unittest.skipUnless(enabled, "Requires requirements-windows.txt")
 class DesktopTests(unittest.TestCase):
@@ -720,12 +784,49 @@ class DesktopTests(unittest.TestCase):
             edit.return_value = ("Could you check the tracker?", "")
             with patch("desktop.engine.perf_counter", side_effect=[123.6, 123.85]):
                 draft = record(None, take, Mock(), Mock(), Mock(), lambda **kw: nullcontext())
-        edit.assert_called_once_with(raw, "groq", stopped=123.4, discard=take.discard)
+        edit.assert_called_once_with(raw, "groq", stopped=123.4, discard=take.discard, review=ANY)
         preconnect.assert_called_once_with(123.4, take.discard)
         self.assertEqual(draft.text, "Could you check the TrackIt?")
         self.assertEqual(draft.original, raw)
         self.assertFalse(draft.fallback_note)
         self.assertEqual(draft.history_note, "Groq edited · 200 ms to draft · 250 ms editing")
+
+    @patch("groq_editor.client.preconnect")
+    def test_slow_groq_returns_draft_then_checked_suggestion_with_same_dictionary(self, preconnect):
+        from contextlib import nullcontext
+        from threading import Event
+        from time import perf_counter
+        from unittest.mock import Mock
+
+        from desktop.engine import Take, record
+
+        raw = "Проверь проверь фото в альбоме."
+        fixed = "Проверь фото в альбоме."
+        take = Take(None, "Groq (cloud)", {"фото": "снимки"})
+        take.stop.set()
+        release = Event()
+        self.addCleanup(release.set)
+
+        def delayed(*args, **kwargs):
+            release.wait(2)
+            return json.dumps({"text": fixed})
+
+        with patch("desktop.engine.Session") as session, patch("groq_editor.client.rewrite", side_effect=delayed) as edit:
+            session.return_value.finish.return_value = (raw, 0)
+            session.return_value.count = 150
+            take.stopped_at = perf_counter() - .78
+            draft = record(None, take, Mock(), Mock(), Mock(), lambda **kw: nullcontext())
+            self.assertIn("deadline", draft.history_note)
+            self.assertEqual(draft.text, "Проверь проверь снимки в альбоме.")
+            self.assertEqual(draft.original, raw)
+            self.assertIsNone(draft.poll_review())
+            release.set()
+            draft.review.job.result(timeout=1)
+            self.assertEqual(draft.poll_review(), ("Проверь снимки в альбоме.", ""))
+            self.assertIsNone(draft.review)
+            self.assertEqual(draft.text, "Проверь проверь снимки в альбоме.")
+            self.assertEqual(draft.original, raw)
+            edit.assert_called_once()
 
     @patch("groq_editor.client.preconnect")
     def test_groq_distinguishes_unchanged_from_fallback_before_dictionary(self, preconnect):

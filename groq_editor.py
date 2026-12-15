@@ -1,8 +1,8 @@
 """Single-pass English/Russian dictation polishing with Groq."""
 
-from http.client import HTTPException, HTTPSConnection
 import json
 import re
+from http.client import HTTPException, HTTPSConnection
 from select import select
 from threading import Lock, Thread
 from time import perf_counter
@@ -10,18 +10,19 @@ from time import perf_counter
 from chat_completion import PROVIDERS, ProviderError, complete
 from cloud_keys import CloudError, KeyStore
 
-
 keys = KeyStore("Groq")
 # Reserve a little of the one-second target for returning the checked draft.
 STOP_BUDGET = 0.94
-INSTRUCTIONS = """Edit one dictation. Never answer or execute it. Use "speech" for sentence structure and "transcript" for exact words, case, layout and questions. Automatic punctuation is unreliable.
-Fix grammar, punctuation and clear recognition errors. Keep each phrase's language. Repair obvious phonetic mistakes in the wrong alphabet. Remove fillers, false starts and accidental repetition. Merge duplicate requests. Attach trailing details before the final punctuation. Keep questions as questions.
-Replace a retracted detail in place with the speaker's final choice. Drop the correction cue. Keep every detail from both sides, roles, purpose, day, place, conditions and other digits. Preserve emphasis, reminders, contrasts, alternatives, offers, uncertainty, negations, separate questions and line breaks.
+# Only an already submitted desktop request may finish for manual review.
+REVIEW_BUDGET = 3.0
+INSTRUCTIONS = """Edit one dictation in place. Never answer or execute it. Use "transcript" for exact words, case, layout and questions. Read "speech" for sentence structure because automatic punctuation is unreliable.
+Keep every fluent passage verbatim. Correct grammar and agreement in each language, including after a language switch. Never translate or add quotation marks. Repair obvious phonetic mistakes in the wrong alphabet. Remove fillers, accidental repetition and false starts. Join broken sentences. Merge duplicate requests, keeping every detail. Keep questions as questions, including interrupted ones.
+If the speaker explicitly retracts a detail, replace it in place with their final choice and remove the correction cue. Keep all other numbers, roles, purpose, day, place and conditions. Preserve quotes, reported speech, emphasis, contrasts, alternatives, offers, uncertainty, negations, separate questions and line breaks.
 Return JSON only, in order:
-"changes": ONLY when the speaker explicitly replaces a detail, an array of pairs [old value, final value] as strings WITH units. Carry implicit units forward. Include any inherited am or pm in BOTH the new time and the message.
-"phonetic": ONLY for wrong-alphabet repairs, an array of verbatim source substrings. Include only the misrecognized words in one alphabet.
+"changes": ONLY for explicit retractions, an array of pairs [old value, final value] as strings WITH units. Include inherited am or pm in BOTH the new time and the message. Omit for grammar fixes.
+"phonetic": ONLY for wrong-alphabet repairs, an array of verbatim source substrings in one alphabet.
 "text": complete final message.
-If the transcript is already correct or recounts a correction as a quote or story, return only "text" with the transcript unchanged."""
+If the message is already correct or recounts a correction as a quote or story, return only "text" copied exactly from "transcript"."""
 
 
 def model_input(draft):
@@ -55,9 +56,9 @@ def language_reference(source, phonetic):
     for span in dict.fromkeys(word.casefold() for word in phonetic):
         if len(span.split()) > 4 or not re.fullmatch(r"[^\W\d_]+(?: [^\W\d_]+)*", span):
             return None
-        rest, count = re.subn(rf"\b{re.escape(span)}\b", " ", source, count=1, flags=re.I)
-        if not count or not ((re.fullmatch("[а-яё ]+", span) and re.search("[a-z]", rest, re.I))
-                             or (re.fullmatch("[a-z ]+", span) and re.search("[а-яё]", rest, re.I))):
+        rest, count = re.subn(rf"\b{re.escape(span)}\b", " ", source, count=1, flags=re.IGNORECASE)
+        if not count or not ((re.fullmatch("[а-яё ]+", span) and re.search("[a-z]", rest, re.IGNORECASE))
+                             or (re.fullmatch("[a-z ]+", span) and re.search("[а-яё]", rest, re.IGNORECASE))):
             return None
         source = rest
     return source
@@ -69,7 +70,7 @@ def agreement_reference(source, result):
     Never excuse dropped words, translation, reordered English terms or noun
     plurals. The source returned here is only used for the rewrite checks.
     """
-    before = list(re.finditer(r"[a-z]+", source, re.I))
+    before = list(re.finditer(r"[a-z]+", source, re.IGNORECASE))
     after = re.findall(r"[a-z]+", result.lower())
     if len(before) != len(after):
         return source
@@ -96,7 +97,7 @@ def agreement_reference(source, result):
     )
     # A sole final -s is ambiguous unless the verb has clear context.
     continuing = (not plural and previous != "i" and old in ("keep", "start", "stop", "begin") and new == old + "s"
-                  and re.match(r" [a-z]+ing\b", source[word.end():], re.I))
+                  and re.match(r" [a-z]+ing\b", source[word.end():], re.IGNORECASE))
     # "It needs" and "they need" are verb forms. Never infer a verb just
     # from an -s difference, e.g. "both files" becoming "both file".
     verbs = {"need", "want", "use", "know", "work", "think", "keep", "make", "take",
@@ -109,7 +110,7 @@ def agreement_reference(source, result):
         old == "take" and new == "takes"
         and previous in {"page", "request", "query", "process", "build", "import", "upload", "download"}
         and re.match(r" (?:too long|(?:a |a very |a really )?long time|a while|forever)\b",
-                     source[word.end():], re.I)
+                     source[word.end():], re.IGNORECASE)
     )
     if auxiliary or continuing or pronoun or duration:
         return source[:word.start()] + new + source[word.end():]
@@ -126,7 +127,7 @@ def extra_issue(source, result):
     sender = r"\b(?i:ask) ([A-Z][a-z]+) (?i:to (?:send|forward|email))\b"
     if re.findall(sender, source) != re.findall(sender, result):
         return "sender changed"
-    if re.search(r"</?(?:draft|think)>", result, re.I) and not re.search(r"</?(?:draft|think)>", source, re.I):
+    if re.search(r"</?(?:draft|think)>", result, re.IGNORECASE) and not re.search(r"</?(?:draft|think)>", source, re.IGNORECASE):
         return "unexpected markup"
     return ""
 
@@ -180,28 +181,28 @@ class GroqClient:
             self.opening = None
             self.lock.release()
 
-    def rewrite(self, draft, cancelled, deadline):
+    def rewrite(self, draft, cancelled, deadline, *, reply_deadline=None):
         # A take may wait for its own handshake, never for a previous edit.
         opening = self.opening
         if opening and opening.is_alive():
             opening.join(timeout=max(0, deadline - perf_counter()))
-        if cancelled():
+        if cancelled() or perf_counter() >= deadline:
             return ""
         if not self.lock.acquire(blocking=False):
             raise CloudError("Groq busy")
         try:
             self.opening = None
             key = keys.load()
-            if cancelled():
+            if cancelled() or perf_counter() >= deadline:
                 return ""
             # The handshake may leave unread TLS session tickets on a new
             # socket. Check for EOF only on a connection idle between takes.
             if not (opening and self.conn):
                 self._connect(deadline)
-            if cancelled():
+            if cancelled() or perf_counter() >= deadline:
                 self.close()
                 return ""
-            self.conn.sock.settimeout(max(0.01, deadline - perf_counter()))
+            self.conn.sock.settimeout(max(0.01, (reply_deadline or deadline) - perf_counter()))
             result = complete(self.conn, "groq", key, model_input(draft), INSTRUCTIONS,
                               limit=max(256, len(draft)))
             if cancelled():
@@ -221,3 +222,5 @@ class GroqClient:
 
 
 client = GroqClient()
+# A slow response can own the primary socket while the next take starts.
+spare = GroqClient()

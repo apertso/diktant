@@ -1,0 +1,73 @@
+{"mode": "deadline", "seed": 81, "fixture": "80cef364354f468c", "recognition_ms": 320, "prompts": {}, "deadline_ms": 940}
+{"id": "en-grammar-4", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 914.71, "edit_ms": 589.33, "level": 4, "words": 177}
+{"id": "en-revision-5", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 948.36, "edit_ms": 626.57, "level": 5, "words": 242, "issue": "Polish timed out"}
+{"id": "ru-join-1", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 581.07, "edit_ms": 259.4, "level": 1, "words": 31}
+{"id": "mix-revision-0", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 944.31, "edit_ms": 621.34, "level": 0, "words": 11, "issue": "Polish timed out"}
+{"id": "en-revision-4", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 943.11, "edit_ms": 621.73, "level": 4, "words": 177, "issue": "Polish timed out"}
+{"id": "mix-grammar-3", "model": "qwen/qwen3.8-27b", "outcome": "unexpected", "stop_ms": 868.48, "edit_ms": 547.2, "level": 3, "words": 101, "other_text": "В английской версии есть такая строка: «The tickets is valid until closing time». Мы готовим новую версию путеводителя для гостей музея. На первой странице будет карта здания и короткая инструкция для посетителей с детьми. В разделе Visitor Guide уже есть фотографии всех залов. Под каждой фотографией стоит подпись на двух языках. Перевод ещё будут проверять сотрудники музея. Я могу помочь с описаниями экспонатов. На экране телефона длинные заголовки иногда занимают три строки. Давай посмотрим, как они выглядят при крупном размере шрифта. Кнопку Back лучше оставить на прежнем месте. Если понадобится ещё один пример, можно открыть макет для планшета и сравнить отступы."}
+{"id": "mix-join-2", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 688.87, "edit_ms": 367.08, "level": 2, "words": 60}
+{"id": "en-grammar-0", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 540.28, "edit_ms": 218.85, "level": 0, "words": 13}
+{"id": "ru-keep-5", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 941.73, "edit_ms": 620.59, "level": 5, "words": 220, "issue": "Polish timed out"}
+{"id": "mix-revision-5", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 942.39, "edit_ms": 620.93, "level": 5, "words": 214, "issue": "Polish timed out"}
+{"id": "ru-keep-2", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 873.64, "edit_ms": 552.43, "level": 2, "words": 64}
+{"id": "en-revision-0", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 668.98, "edit_ms": 347.63, "level": 0, "words": 13}
+{"id": "ru-grammar-1", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 946.23, "edit_ms": 623.03, "level": 1, "words": 30, "issue": "Polish timed out"}
+{"id": "mix-grammar-2", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 954.36, "edit_ms": 632.54, "level": 2, "words": 63, "issue": "Polish timed out"}
+{"id": "ru-keep-0", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 641.16, "edit_ms": 318.83, "level": 0, "words": 15}
+{"id": "en-grammar-1", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 947.51, "edit_ms": 625.57, "level": 1, "words": 37, "issue": "Polish timed out"}
+{"id": "ru-revision-4", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 954.58, "edit_ms": 618.24, "level": 4, "words": 151, "issue": "Polish timed out"}
+{"id": "ru-join-2", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 850.08, "edit_ms": 528.53, "level": 2, "words": 59}
+{"id": "ru-grammar-0", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 505.94, "edit_ms": 177.83, "level": 0, "words": 9}
+{"id": "mix-grammar-0", "model": "qwen/qwen3.8-27b", "outcome": "unexpected", "stop_ms": 662.31, "edit_ms": 336.01, "level": 0, "words": 13, "other_text": "В английской версии есть такая строка: «The tickets is valid until closing time»."}
+{"id": "ru-grammar-3", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 953.28, "edit_ms": 630.82, "level": 3, "words": 98, "issue": "Polish timed out"}
+{"id": "en-join-5", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 947.96, "edit_ms": 626.7, "level": 5, "words": 241, "issue": "Polish timed out"}
+{"id": "en-join-3", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 903.61, "edit_ms": 582.15, "level": 3, "words": 113}
+{"id": "ru-grammar-4", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 947.66, "edit_ms": 626.46, "level": 4, "words": 150, "issue": "Polish timed out"}
+{"id": "ru-join-5", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 940.5, "edit_ms": 619.13, "level": 5, "words": 215, "issue": "Polish timed out"}
+{"id": "mix-grammar-1", "model": "qwen/qwen3.8-27b", "outcome": "unexpected", "stop_ms": 621.06, "edit_ms": 299.8, "level": 1, "words": 34, "other_text": "В английской версии есть такая строка: «The tickets is valid until closing time». Мы готовим новую версию путеводителя для гостей музея. На первой странице будет карта здания и короткая инструкция для посетителей с детьми."}
+{"id": "mix-keep-1", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 572.3, "edit_ms": 250.93, "level": 1, "words": 33}
+{"id": "ru-keep-3", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 874.35, "edit_ms": 553.01, "level": 3, "words": 104}
+{"id": "en-keep-5", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 943.96, "edit_ms": 622.71, "level": 5, "words": 244, "issue": "Polish timed out"}
+{"id": "ru-revision-3", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 851.08, "edit_ms": 529.66, "level": 3, "words": 99}
+{"id": "en-grammar-3", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 944.28, "edit_ms": 623.26, "level": 3, "words": 114, "issue": "Polish timed out"}
+{"id": "mix-grammar-5", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 941.69, "edit_ms": 620.09, "level": 5, "words": 216, "issue": "Polish timed out"}
+{"id": "ru-join-3", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 945.77, "edit_ms": 624.67, "level": 3, "words": 99, "issue": "Polish timed out"}
+{"id": "en-join-1", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 552.78, "edit_ms": 231.74, "level": 1, "words": 36}
+{"id": "ru-revision-0", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 557.49, "edit_ms": 236.04, "level": 0, "words": 10}
+{"id": "en-revision-3", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 895.24, "edit_ms": 574.28, "level": 3, "words": 114}
+{"id": "mix-revision-2", "model": "qwen/qwen3.8-27b", "outcome": "rejected", "stop_ms": 709.01, "edit_ms": 387.49, "level": 2, "words": 61, "issue": "Rewrite rejected · missing English words"}
+{"id": "mix-join-4", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 944.19, "edit_ms": 623.17, "level": 4, "words": 149, "issue": "Polish timed out"}
+{"id": "ru-join-0", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 496.09, "edit_ms": 174.6, "level": 0, "words": 10}
+{"id": "ru-revision-5", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 953.23, "edit_ms": 631.92, "level": 5, "words": 215, "issue": "Polish timed out"}
+{"id": "en-keep-3", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 757.05, "edit_ms": 435.67, "level": 3, "words": 116}
+{"id": "en-grammar-5", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 952.04, "edit_ms": 630.4, "level": 5, "words": 242, "issue": "Polish timed out"}
+{"id": "ru-grammar-5", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 948.45, "edit_ms": 626.87, "level": 5, "words": 214, "issue": "Polish timed out"}
+{"id": "ru-revision-1", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 644.83, "edit_ms": 323.54, "level": 1, "words": 31}
+{"id": "mix-join-3", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 813.17, "edit_ms": 491.81, "level": 3, "words": 98}
+{"id": "ru-grammar-2", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 928.5, "edit_ms": 607.1, "level": 2, "words": 58}
+{"id": "en-revision-1", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 619.91, "edit_ms": 298.77, "level": 1, "words": 37}
+{"id": "en-join-4", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 956.25, "edit_ms": 635.07, "level": 4, "words": 176, "issue": "Polish timed out"}
+{"id": "mix-keep-4", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 948.91, "edit_ms": 627.04, "level": 4, "words": 151, "issue": "Polish timed out"}
+{"id": "en-grammar-2", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 656.52, "edit_ms": 335.39, "level": 2, "words": 69}
+{"id": "mix-keep-0", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 517.81, "edit_ms": 195.86, "level": 0, "words": 12}
+{"id": "mix-revision-3", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 953.33, "edit_ms": 632.11, "level": 3, "words": 99, "issue": "Polish timed out"}
+{"id": "en-revision-2", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 711.45, "edit_ms": 389.5, "level": 2, "words": 69}
+{"id": "en-keep-4", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 953.79, "edit_ms": 631.81, "level": 4, "words": 179, "issue": "Polish timed out"}
+{"id": "ru-keep-4", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 955.79, "edit_ms": 634.25, "level": 4, "words": 156, "issue": "Polish timed out"}
+{"id": "en-keep-0", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 708.78, "edit_ms": 387.53, "level": 0, "words": 15}
+{"id": "mix-keep-5", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 943.77, "edit_ms": 622.4, "level": 5, "words": 215, "issue": "Polish timed out"}
+{"id": "en-join-0", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 564.4, "edit_ms": 241.76, "level": 0, "words": 12}
+{"id": "ru-revision-2", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 931.17, "edit_ms": 608.97, "level": 2, "words": 59}
+{"id": "mix-join-5", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 950.1, "edit_ms": 628.0, "level": 5, "words": 213, "issue": "Polish timed out"}
+{"id": "mix-join-0", "model": "qwen/qwen3.8-27b", "outcome": "unexpected", "stop_ms": 919.53, "edit_ms": 598.46, "level": 0, "words": 10, "other_text": "Проверь, пожалуйста, как выглядит кнопка «Start tour» на маленьком экране."}
+{"id": "mix-keep-3", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 848.55, "edit_ms": 526.52, "level": 3, "words": 100}
+{"id": "ru-join-4", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 836.94, "edit_ms": 514.51, "level": 4, "words": 151}
+{"id": "en-keep-1", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 552.16, "edit_ms": 231.37, "level": 1, "words": 39}
+{"id": "en-keep-2", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 684.79, "edit_ms": 363.8, "level": 2, "words": 71}
+{"id": "en-join-2", "model": "qwen/qwen3.8-27b", "outcome": "corrected", "stop_ms": 604.57, "edit_ms": 283.28, "level": 2, "words": 68}
+{"id": "mix-revision-1", "model": "qwen/qwen3.8-27b", "outcome": "rejected", "stop_ms": 772.88, "edit_ms": 451.4, "level": 1, "words": 32, "issue": "Rewrite rejected · missing English words"}
+{"id": "mix-join-1", "model": "qwen/qwen3.8-27b", "outcome": "unexpected", "stop_ms": 567.99, "edit_ms": 246.63, "level": 1, "words": 31, "other_text": "Мы готовим новую версию путеводителя для гостей музея. На первой странице будет карта здания и короткая инструкция для посетителей с детьми. Проверь, пожалуйста, как выглядит кнопка «Start tour» на маленьком экране."}
+{"id": "mix-keep-2", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 949.72, "edit_ms": 628.68, "level": 2, "words": 62, "issue": "Polish timed out"}
+{"id": "ru-keep-1", "model": "qwen/qwen3.8-27b", "outcome": "preserved", "stop_ms": 602.02, "edit_ms": 280.69, "level": 1, "words": 36}
+{"id": "mix-grammar-4", "model": "qwen/qwen3.8-27b", "outcome": "timeout", "stop_ms": 948.9, "edit_ms": 626.29, "level": 4, "words": 152, "issue": "Polish timed out"}
+{"id": "mix-revision-4", "model": "qwen/qwen3.8-27b", "outcome": "rejected", "stop_ms": 875.78, "edit_ms": 554.97, "level": 4, "words": 150, "issue": "Rewrite rejected · missing English words"}

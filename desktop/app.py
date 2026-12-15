@@ -292,9 +292,9 @@ class Desktop(QObject):
                     and self.initial.result() == self.final.result()
                     and self.paste.insert(self.initial.result(), self.draft.text)
                 ):
-                    return self.done(self.draft.fallback_note)
+                    return self.done("Draft inserted · Check Home" if self.draft.review else self.draft.fallback_note)
         note = "Audio skipped. Check Home" if self.draft.lost else "Draft saved in Diktant"
-        if self.draft.notice and not self.draft.lost:
+        if self.draft.notice and not self.draft.lost and not self.draft.review:
             note = "Draft in Home · polish skipped"
         self.done(note)
 
@@ -324,6 +324,8 @@ class Desktop(QObject):
         self.tray.hide()
         self.bar.hide()
         self.home.hide()
+        for _, draft in self.home.entries:
+            draft.cancel_review()
         if self.take:
             self.take.discard.set()
             self.take.stop.set()

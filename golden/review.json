@@ -1,0 +1,66 @@
+[
+  {
+    "id": "en-fabric",
+    "input": "Both samples looks darker in the afternoon. Can you tell me. Which one we picked for the curtains? I think the label is still in the box.",
+    "expected": "Both samples look darker in the afternoon. Can you tell me which one we picked for the curtains? I think the label is still in the box."
+  },
+  {
+    "id": "en-stage",
+    "input": "Please bring the music stands to the east entrance, sorry, make that the west entrance, before the second rehearsal. Leave the benches where they are.",
+    "expected": "Please bring the music stands to the west entrance before the second rehearsal. Leave the benches where they are."
+  },
+  {
+    "id": "en-parcel",
+    "input": "I went to the post office this morning and they still have the parcel we sent last week. I was going to ask you to call them. Actually, could you could you check the address on the receipt first? I'm wondering whether the last digit is missing. The number on the envelope is 46, sorry, make that 48. We can go back tomorrow if we need to. Please don't send another parcel until we know. What happened to the first one. The spare key is in the cupboard under the stairs.",
+    "expected": "I went to the post office this morning and they still have the parcel we sent last week. I was going to ask you to call them. Actually, could you check the address on the receipt first? I'm wondering whether the last digit is missing. The number on the envelope is 48. We can go back tomorrow if we need to. Please don't send another parcel until we know what happened to the first one. The spare key is in the cupboard under the stairs."
+  },
+  {
+    "id": "en-garden",
+    "input": "We had a meeting about the community garden last night. The landlord has agreed to leave the gate open on Sunday so the new volunteers can get in without a key. The only thing we still need to decide is where to put the compost bins. I think the far corner would be best because the path is wide enough for a wheelbarrow and there is a tap nearby. Could you ask the neighbours. Whether the smell would bother them in the summer? We should probably check before we move anything. The wooden boxes can stay under the tree until the weekend. There are also some empty pots behind the shed. Please keep those for the children who are planting herbs next month. If the weather turns bad we can always finish the job another day. I can bring gloves for everyone and the caretaker has offered to lend us a spare shovel.",
+    "expected": "We had a meeting about the community garden last night. The landlord has agreed to leave the gate open on Sunday so the new volunteers can get in without a key. The only thing we still need to decide is where to put the compost bins. I think the far corner would be best because the path is wide enough for a wheelbarrow and there is a tap nearby. Could you ask the neighbours whether the smell would bother them in the summer? We should probably check before we move anything. The wooden boxes can stay under the tree until the weekend. There are also some empty pots behind the shed. Please keep those for the children who are planting herbs next month. If the weather turns bad we can always finish the job another day. I can bring gloves for everyone and the caretaker has offered to lend us a spare shovel."
+  },
+  {
+    "id": "ru-flowers",
+    "input": "Я вчера заметил заметил, что в витрине остались только белые розы. Ты знаешь, когда. Привезут тюльпаны?",
+    "expected": "Я вчера заметил, что в витрине остались только белые розы. Ты знаешь, когда привезут тюльпаны?"
+  },
+  {
+    "id": "ru-towels",
+    "input": "Для бассейна нужно взять 24 полотенца, нет, лучше 28 полотенец и ещё 3 запасные шапочки для группы. Не забудь список участников.",
+    "expected": "Для бассейна нужно взять 28 полотенец и ещё 3 запасные шапочки для группы. Не забудь список участников."
+  },
+  {
+    "id": "ru-train",
+    "input": "В выходные я ездил на станцию и узнал, что кассы в старом здании закрыли на ремонт. Билеты теперь продают в павильоне рядом с остановкой автобуса. Давай встретимся в пятницу, ой, нет, в субботу у главного входа. Можешь уточнить, во сколько. Отправляется первая электричка в сторону озера? Если она идёт слишком рано, можно подождать следующую и позавтракать в кафе через дорогу. Я пока не уверен, что все смогут приехать вовремя. На обратном пути нам нужно будет забрать велосипед из мастерской. Напомни мне об этом перед отъездом, пожалуйста.",
+    "expected": "В выходные я ездил на станцию и узнал, что кассы в старом здании закрыли на ремонт. Билеты теперь продают в павильоне рядом с остановкой автобуса. Давай встретимся в субботу у главного входа. Можешь уточнить, во сколько отправляется первая электричка в сторону озера? Если она идёт слишком рано, можно подождать следующую и позавтракать в кафе через дорогу. Я пока не уверен, что все смогут приехать вовремя. На обратном пути нам нужно будет забрать велосипед из мастерской. Напомни мне об этом перед отъездом, пожалуйста."
+  },
+  {
+    "id": "ru-ceremony",
+    "input": "Сегодня весь день обсуждали подготовку к вручению дипломов. Актовый зал свободен только до обеда, поэтому нам придётся начать пораньше. На первом этаже будет работать гардероб, а у входа поставят стол для регистрации гостей. Родители смогут пройти в зал сразу после того, как покажут приглашения. Если кто-то забудет приглашение дома, его можно будет найти в списке по фамилии. Я попросил организаторов оставить несколько свободных мест в первом ряду для преподавателей, которые приедут из другого города. Они обещали уточнить время приезда вечером. Ещё нам нужно проверить, хорошо ли слышно ведущего в последних рядах. В прошлый раз один из микрофонов перестал работать прямо во время выступления. Можешь договориться с техником о короткой проверке звука утром? Было бы хорошо закончить всё до того, как начнут приходить гости. Я могу помочь с расстановкой стульев и принести принести запасные батарейки. Только скажи заранее, к какому входу подъехать. Центральные ворота по утрам обычно закрыты, и машину приходится оставлять за углом.",
+    "expected": "Сегодня весь день обсуждали подготовку к вручению дипломов. Актовый зал свободен только до обеда, поэтому нам придётся начать пораньше. На первом этаже будет работать гардероб, а у входа поставят стол для регистрации гостей. Родители смогут пройти в зал сразу после того, как покажут приглашения. Если кто-то забудет приглашение дома, его можно будет найти в списке по фамилии. Я попросил организаторов оставить несколько свободных мест в первом ряду для преподавателей, которые приедут из другого города. Они обещали уточнить время приезда вечером. Ещё нам нужно проверить, хорошо ли слышно ведущего в последних рядах. В прошлый раз один из микрофонов перестал работать прямо во время выступления. Можешь договориться с техником о короткой проверке звука утром? Было бы хорошо закончить всё до того, как начнут приходить гости. Я могу помочь с расстановкой стульев и принести запасные батарейки. Только скажи заранее, к какому входу подъехать. Центральные ворота по утрам обычно закрыты, и машину приходится оставлять за углом."
+  },
+  {
+    "id": "mix-floor",
+    "input": "В путевом листе укажи North Gate, нет, South Gate рядом с номером автобуса.",
+    "expected": "В путевом листе укажи South Gate рядом с номером автобуса."
+  },
+  {
+    "id": "mix-brush",
+    "input": "Переключись на Fine Pen, ой, нет, на Soft Pencil перед тем, как рисовать тени.",
+    "expected": "Переключись на Soft Pencil перед тем, как рисовать тени."
+  },
+  {
+    "id": "mix-hotel",
+    "input": "Я сейчас смотрю на письмо из гостиницы и не совсем понимаю, почему они поменяли время заселения. В приложении по-прежнему указано старое время, а на сайте уже появилось новое. Could you check. Which time applies to our booking? Мы приедем на поезде и, скорее всего, будем у них раньше обеда. Если номер ещё занят, можно оставить вещи в камере хранения и пойти гулять. Уточни, пожалуйста, есть ли у них такая возможность и сколько это стоит. Только не меняй бронирование без моего согласия. Я хочу сначала поговорить с остальными участниками поездки.",
+    "expected": "Я сейчас смотрю на письмо из гостиницы и не совсем понимаю, почему они поменяли время заселения. В приложении по-прежнему указано старое время, а на сайте уже появилось новое. Could you check which time applies to our booking? Мы приедем на поезде и, скорее всего, будем у них раньше обеда. Если номер ещё занят, можно оставить вещи в камере хранения и пойти гулять. Уточни, пожалуйста, есть ли у них такая возможность и сколько это стоит. Только не меняй бронирование без моего согласия. Я хочу сначала поговорить с остальными участниками поездки."
+  },
+  {
+    "id": "mix-bakery",
+    "input": "We're preparing a printed menu for the bakery across the street. The owner sent us the descriptions of the new pastries this morning and asked for a version in Russian as well. Please leave the names of the pastries in the original language and put the translation underneath in smaller type. The line under the picture of the round loaf should read «Хлеб на закваске». We still need to decide how much room to leave for the prices because they change every week. Could you check with the printer whether we can use a pencil on this paper? I think that would save us quite a bit of work. The last thing I wanted to mention is that the opening hours on the back of the menu is wrong. The shop closes earlier on Sundays. Please ask the owner for the exact time before you send the file to the printer.",
+    "expected": "We're preparing a printed menu for the bakery across the street. The owner sent us the descriptions of the new pastries this morning and asked for a version in Russian as well. Please leave the names of the pastries in the original language and put the translation underneath in smaller type. The line under the picture of the round loaf should read «Хлеб на закваске». We still need to decide how much room to leave for the prices because they change every week. Could you check with the printer whether we can use a pencil on this paper? I think that would save us quite a bit of work. The last thing I wanted to mention is that the opening hours on the back of the menu are wrong. The shop closes earlier on Sundays. Please ask the owner for the exact time before you send the file to the printer."
+  },
+  {"id":"en-direct","expected":"The note reads “Take the red suitcase, no, take the brown one.” Leave the wording exactly as it is."},
+  {"id":"ru-alternatives","expected":"Можно выбрать чай или кофе, а можно вообще отказаться от напитков. Что тебе принести?"},
+  {"id":"mix-choice","expected":"Поставить режим Fast Dry или Gentle Dry для этой ткани? У нас ещё есть время."},
+  {"id":"mix-quote","expected":"На карточке напечатано «Old Mill, нет, New Mill». Нужно сохранить оба названия."}
+]

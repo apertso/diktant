@@ -11,9 +11,8 @@ import numpy as np
 import sounddevice as sd
 from PySide6.QtCore import QThread, Signal
 
-import groq_editor
 from editing import clean
-from smart import polish_message, polish_note
+from smart import GroqReview, polish_message, polish_note
 from speech import FRAMES_PER_SECOND, LIMIT, RATE, SAMPLES, Session, load_asr
 
 
@@ -136,6 +135,8 @@ class Draft:
     lost: bool = False
     notice: str = ""
     edit_summary: str = ""
+    review: GroqReview | None = None
+    review_terms: dict | None = None
 
     @property
     def fallback_note(self):
@@ -144,6 +145,25 @@ class Draft:
     @property
     def history_note(self):
         return " · ".join(filter(None, (self.fallback_note, self.edit_summary)))
+
+    def cancel_review(self):
+        if self.review:
+            self.review.abort.set()
+            self.review = self.review_terms = None
+
+    def poll_review(self):
+        """Only offer a checked, different result. Never mutate the delivered text."""
+        reply = self.review.poll()
+        if reply is None:
+            return None
+        text, issue = reply
+        suggestion = substitute(text, self.review_terms) if not issue else ""
+        self.review = self.review_terms = None
+        if issue:
+            return "", issue
+        if not suggestion or suggestion == self.text:
+            return "", "Groq returned no changes"
+        return suggestion, ""
 
 
 def record(model, take, opened, progress, finishing, stream_factory=sd.RawInputStream):
@@ -163,8 +183,10 @@ def record(model, take, opened, progress, finishing, stream_factory=sd.RawInputS
             finishing()
         if take.discard.is_set():
             return None
+        review = None
         if take.cleanup == "Groq (cloud)" and not lost:
-            groq_editor.client.preconnect(stopped, take.discard)
+            review = GroqReview(stopped)
+            review.client.preconnect(stopped, take.discard)
         text, _ = session.finish()
         if not text or take.discard.is_set():
             return None
@@ -176,7 +198,8 @@ def record(model, take, opened, progress, finishing, stream_factory=sd.RawInputS
                 edit_summary = "Groq skipped · Some audio was lost"
             else:
                 ready = perf_counter()
-                result, notice = polish_message(text, "groq", stopped=stopped, discard=take.discard)
+                result, notice = polish_message(text, "groq", stopped=stopped, discard=take.discard,
+                                                review=review)
                 elapsed = perf_counter() - ready
                 # Compare before dictionary replacements. Keep the diagnosis in
                 # session history, out of the pasted text and success notifications.
@@ -188,14 +211,21 @@ def record(model, take, opened, progress, finishing, stream_factory=sd.RawInputS
                     status = "Groq returned no changes"
                 timing = f"{(ready - stopped) * 1000:.0f} ms to draft · {elapsed * 1000:.0f} ms editing"
                 edit_summary = f"{status} · {timing}" if status else timing
+                if review.job is not None:
+                    notice = "Groq missed the insertion deadline"
+                    edit_summary = timing
         else:
             result = clean(text) or text
             if not lost:
                 result, notice = polish_message(result, discard=take.discard)
         if take.discard.is_set():
             return None
-        return Draft(substitute(result, take.terms), text, session.count / FRAMES_PER_SECOND,
-                     lost, notice, edit_summary)
+        draft = Draft(substitute(result, take.terms), text, session.count / FRAMES_PER_SECOND,
+                      lost, notice, edit_summary)
+        if review and review.job is not None:
+            draft.review = review
+            draft.review_terms = take.terms
+        return draft
 
 
 class Loader(QThread):

@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 import groq_editor
 from cloud_keys import CloudError
+
 from .art import GREEN, INK, MUTED, EmptyArt, icon, landscape, logo
 from .controls import FIELD_WIDTH, ActionMenu, Combo, Divider, RowText, Switch
 from .windows import KEYS
@@ -556,7 +557,8 @@ class Home(QWidget):
         self.list_panel.findChild(QScrollArea).verticalScrollBar().setValue(0)
 
     def remove_entry(self, index):
-        self.entries.pop(index)
+        _, draft = self.entries.pop(index)
+        draft.cancel_review()
         row = self.listing.takeAt(index).widget()
         row.hide()
         row.deleteLater()
@@ -603,6 +605,9 @@ class Home(QWidget):
         if draft.history_note:
             text.addSpacing(5)
             text.addWidget(wrapped(draft.history_note, 13, MUTED))
+        if draft.review:
+            text.addSpacing(6)
+            text.addWidget(self.review_panel(draft))
         row.addLayout(text, 1)
         copy = button("", "copy", lambda: self.copy(draft.text), "small", "Copy", 17, MUTED)
         row.addWidget(copy, 0, Qt.AlignTop)
@@ -612,6 +617,38 @@ class Home(QWidget):
         layout.addLayout(row)
         layout.addWidget(Divider())
         return item
+
+    def review_panel(self, draft):
+        # A row owns its timer. No worker thread touches Qt or the clipboard.
+        panel = QWidget()
+        layout = box(panel, gap=4)
+        header = box(horizontal=True, gap=6)
+        status = wrapped("Checking for a Groq suggestion…", 13, MUTED)
+        header.addWidget(status, 1)
+        layout.addLayout(header)
+        timer = QTimer(panel, interval=80)
+
+        def update():
+            if not draft.review:
+                timer.stop()
+                return
+            reply = draft.poll_review()
+            if reply is None:
+                return
+            timer.stop()
+            suggestion, issue = reply
+            if issue:
+                status.setText(issue)
+                return
+            status.setText("Groq suggestion")
+            header.addWidget(button("Copy suggestion", "copy", lambda: self.copy(suggestion),
+                                    size=15, color=GREEN))
+            layout.addWidget(RowText(suggestion, GREEN))
+
+        timer.timeout.connect(update)
+        timer.start()
+        update()
+        return panel
 
     def dictionary(self):
         page = self.page("Dictionary")
@@ -712,8 +749,8 @@ class Home(QWidget):
         self.cleanup_help.setText({
             "Polished": "After Stop, Ollama uses Gemma 4 for both languages and LFM3 for likely Russian "
                         "self-corrections. This can take a few seconds.",
-            "Groq (cloud)": "After Stop, Groq edits the full transcript with Qwen 3.8 27B. Audio stays here. "
-                            "Diktant aims for one second. API charges may apply.",
+            "Groq (cloud)": "Groq edits text with Qwen 3.8 27B. Audio stays here. Diktant aims for one second. "
+                            "Review late edits in Recent dictations. API charges may apply.",
         }[mode])
         self.groq_settings.setVisible(cloud)
         if cloud:

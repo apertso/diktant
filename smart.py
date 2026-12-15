@@ -1,21 +1,33 @@
 """Guarded whole-message and speculative phrase edits. Each capture owns its jobs."""
 
+import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, wait
 from http.client import HTTPException
-import re
 from threading import Event
 from time import perf_counter
 
 import gemini
 import groq_editor
 from cloud_keys import CloudError
-from editing import CORRECTION_CUE, clean, content_notes, numbers_changed, polish, resolve_meeting_times, review_notes
-from revisions import between_values, local_revision_spans, revision_spans
-
+from editing import (
+    CORRECTION_CUE,
+    clean,
+    content_notes,
+    numbers_changed,
+    polish,
+    resolve_meeting_times,
+    review_notes,
+)
+from revisions import (
+    between_values,
+    local_revision_spans,
+    only_literal_retraction,
+    revision_spans,
+)
 
 STRUCTURE = re.compile(r"\b(?:во[- ]первых|во[- ]вторых|в[- ]третьих|в[- ]четв[её]ртых|"
-                       r"first,|second,|third,|fourth,|новый абзац|new paragraph)", re.I)
+                       r"first,|second,|third,|fourth,|новый абзац|new paragraph)", re.IGNORECASE)
 _DIRECT_REQUEST = re.compile(r"\b(?:can|could|would|will) you\b", re.IGNORECASE)
 _ASK_TO = re.compile(r"\b(?:(?:I|we) (?:want|need|would like) you to|please) ([a-z]+)\b", re.IGNORECASE)
 _NEGATION = r"\b(?:не|нет|никогда|not|never|no)\b|n['’]t\b"
@@ -83,7 +95,7 @@ def _message_issue(source, result, *, whole, merged=False, revisions=(), grammar
             if reason == "negation changed" and revisions:
                 # A standalone negative between superseded and replacement
                 # values can be the retraction. Protect all other negations.
-                negatives = list(re.finditer(pattern, source, re.I))
+                negatives = list(re.finditer(pattern, source, re.IGNORECASE))
                 if negatives and all(m[0].lower() in {"no", "нет", "не"}
                                      and any(a <= m.start() < b for a, b in revisions) for m in negatives):
                     continue
@@ -136,6 +148,10 @@ def check_groq_reply(source, candidate, changes=(), phonetic=()):
         return source, "invalid language repair"
     reference = groq_editor.agreement_reference(reference, candidate)
     notes = content_notes(reference, candidate)
+    if notes and only_literal_retraction(source, candidate, changes, revisions):
+        # A retracted English name in bilingual speech can legitimately
+        # disappear. Keep every other check, including quotations and roles.
+        notes = [note for note in notes if not note.startswith("missing English words:")]
     if notes:
         return source, notes[0].partition(":")[0]
     merged = source.count("?") > candidate.count("?")
@@ -173,15 +189,51 @@ def _local_revision_issue(draft, candidate):
     return _message_issue(draft, candidate, whole=True, revisions=spans)
 
 
-def _checked_message(draft, editor, abort, discard, deadline):
+class GroqReview:
+    """Optional handoff of the desktop's one request to its own history entry."""
+
+    def __init__(self, stopped):
+        self.client = groq_editor.spare if groq_editor.client.lock.locked() else groq_editor.client
+        self.deadline = stopped + groq_editor.REVIEW_BUDGET
+        self.abort = Event()
+        self.job = None
+
+    def poll(self):
+        if self.abort.is_set() or self.job.cancelled():
+            return "", "Cancelled"
+        if self.job.done():
+            return _message_result(self.job, "")
+        if perf_counter() >= self.deadline:
+            self.abort.set()
+            return "", "Groq timed out"
+        return None
+
+
+def _message_result(job, draft):
+    try:
+        return job.result()
+    except CloudError as exc:
+        return draft, str(exc)
+    except (OSError, HTTPException, RuntimeError, KeyError, TypeError, ValueError):
+        return draft, "Editor unavailable"
+
+
+def _checked_message(draft, editor, abort, discard, deadline, review=None):
+    finish_by = review.deadline if review else deadline
+
     def cancelled():
-        return abort.is_set() or (discard is not None and discard.is_set()) or perf_counter() >= deadline
+        return abort.is_set() or (discard is not None and discard.is_set()) or perf_counter() >= finish_by
 
     if editor == "groq":
-        reply = groq_editor.client.rewrite(draft, cancelled, deadline)
-        if cancelled():
+        if review:
+            reply = review.client.rewrite(draft, cancelled, deadline, reply_deadline=finish_by)
+        else:
+            reply = groq_editor.client.rewrite(draft, cancelled, deadline)
+        if cancelled() or not reply:
             return draft, "Groq timed out"
         result, issue = check_groq_reply(draft, *groq_editor.parse_reply(reply))
+        if cancelled():
+            return draft, "Groq timed out"
         return (draft, f"Rewrite rejected · {issue}") if issue else (result, "")
     # Gemma tends to spell out digits. LFM3 already handles ordinary
     # dictation well with its native template, including word corrections.
@@ -216,42 +268,45 @@ def _checked_message(draft, editor, abort, discard, deadline):
     return draft, f"Rewrite rejected · {issue}"
 
 
-def polish_message(draft, editor=None, *, discard=None, timeout=20, stopped=None):
+def polish_message(draft, editor=None, *, discard=None, timeout=20, stopped=None, review=None):
     """Keep both attempts within one deadline. Fall back to the input draft."""
     if discard and discard.is_set():
         return draft, "Cancelled"
     deadline = perf_counter() + timeout
     if editor == "groq":
         stop = perf_counter() if stopped is None else stopped
+        if review:
+            review.deadline = min(deadline, review.deadline)
         deadline = min(deadline, stop + groq_editor.STOP_BUDGET)
+    elif review:
+        raise ValueError("Late review requires the Groq editor")
     if deadline <= perf_counter():
         return draft, "Polish timed out"
     # Bound input to leave room for the reply in the local 4K context.
     if len(draft) > 3500:
         return draft, "Long message"
-    abort = Event()
+    abort = review.abort if review else Event()
     pool = ThreadPoolExecutor(max_workers=1)
     try:
-        job = pool.submit(_checked_message, draft, editor or message_editor(draft), abort, discard, deadline)
+        job = pool.submit(_checked_message, draft, editor or message_editor(draft), abort, discard, deadline, review)
         # A cold Ollama runner can block before the first streamed token.
         while not job.done():
             if discard and discard.is_set():
                 return draft, "Cancelled"
             remaining = deadline - perf_counter()
             if remaining <= 0:
-                return draft, "Polish timed out"
+                break
             wait([job], timeout=min(remaining, 0.05))
         if discard and discard.is_set():
             return draft, "Cancelled"
         if perf_counter() >= deadline:
+            if review and review.deadline > deadline:
+                review.job = job
             return draft, "Polish timed out"
-        return job.result()
-    except CloudError as exc:
-        return draft, str(exc)
-    except (OSError, HTTPException, RuntimeError, KeyError, TypeError, ValueError):
-        return draft, "Editor unavailable"
+        return _message_result(job, draft)
     finally:
-        abort.set()
+        if not review or review.job is None:
+            abort.set()
         pool.shutdown(wait=False, cancel_futures=True)
 
 
@@ -309,7 +364,7 @@ class SmartEditor:
         if self.cancelled.is_set():
             return
         if self.blocks and (CORRECTION_CUE.search(text[:50]) or
-                            re.search(r"\b(?:actually|instead|точнее|хотя нет)[.!?]$", self.blocks[-1][0], re.I)):
+                            re.search(r"\b(?:actually|instead|точнее|хотя нет)[.!?]$", self.blocks[-1][0], re.IGNORECASE)):
             # A correction can retract a proposal from the previous segment.
             # Reconsider the complete thought, even if an earlier draft finished.
             previous, obsolete = self.blocks.pop()

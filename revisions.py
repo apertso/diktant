@@ -4,11 +4,10 @@ import re
 
 from editing import CORRECTION_CUE
 
-
 # A declaration can explain why a number vanished. It cannot authorize a
 # number that wasn't spoken, a different order or a change of time of day.
-_NUMBER = re.compile(r"(\d+(?:[.,:]\d+)*)(?:[ \t]*([ap])\.?m\b\.?)?", re.I)
-_VALUE_CUE = re.compile(rf"{CORRECTION_CUE.pattern}|\bmake that\b", re.I)
+_NUMBER = re.compile(r"(\d+(?:[.,:]\d+)*)(?:[ \t]*([ap])\.?m\b\.?)?", re.IGNORECASE)
+_VALUE_CUE = re.compile(rf"{CORRECTION_CUE.pattern}|\bmake that\b", re.IGNORECASE)
 
 
 def _values(text):
@@ -17,8 +16,8 @@ def _values(text):
 
 def _literal_revision(source, result, old, new):
     """Both values must have been spoken in order. Only the replacement can remain."""
-    earlier = re.compile(rf"(?<!\w){re.escape(old)}(?!\w)", re.I)
-    later = re.compile(rf"(?<!\w){re.escape(new)}(?!\w)", re.I)
+    earlier = re.compile(rf"(?<!\w){re.escape(old)}(?!\w)", re.IGNORECASE)
+    later = re.compile(rf"(?<!\w){re.escape(new)}(?!\w)", re.IGNORECASE)
     left = earlier.search(source)
     if not left or earlier.search(result) or not later.search(result):
         return None
@@ -55,7 +54,7 @@ def revision_spans(source, result, changes):
     expected.extend(values[start:])
     for left, right in spans:
         gap = source[left:right]
-        if not gap.strip() or re.search(r"\b(?:or|или|либо)\b", gap, re.I):
+        if not gap.strip() or re.search(r"\b(?:or|или|либо)\b", gap, re.IGNORECASE):
             return None
     return spans if expected == _values(result) else None
 
@@ -108,6 +107,24 @@ def _gap_supported(gap, before, kept):
         return False
     omitted = set(words) - set(kept) - set(before)
     return omitted <= {"no", "нет", "не", "а"}
+
+
+def only_literal_retraction(source, result, changes, spans):
+    """Verify one declared word or phrase changed and every surrounding token survived."""
+    if len(spans) != 1 or len(changes) != 1:
+        return False
+    old, new = changes[0]
+    if not all(value.strip() and all(word.isalpha() for word in value.split()) for value in (old, new)):
+        return False
+    # revision_spans already located both literal values in order. Only
+    # excuse the retracted phrase when the intervening speech supports it.
+    left, right = spans[0]
+    before = _tokens(source[:left - len(old)])
+    after = _tokens(source[right:])
+    edited = _tokens(result)
+    gap = source[left:right]
+    return (edited[:len(before)] == before and edited[len(before):] == after
+            and _gap_supported(gap, before[-1:], []))
 
 
 def local_revision_spans(source, result):

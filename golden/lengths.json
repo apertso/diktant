@@ -1,0 +1,50 @@
+[
+  {
+    "id": "en",
+    "context": [
+      "We have permission to use the old print shop for our weekend workshop. The owner will open the side door before the volunteers arrive.",
+      "The front room has tall windows and a large table for the paper. We can hang the finished prints along the back wall. Please leave the aisle between the two rooms clear.",
+      "The red cupboard holds the rollers and a few trays of ink. We should probably keep the spare aprons near the sink. Some of the families will bring young children. I can help them with the smaller frames while you explain how the press works.",
+      "The visitors from the evening class want to make a set of postcards. They plan to use the same picture on every card and change the colour of the border. A few people from the library may also come to watch. We have enough chairs for everyone. Could you ask the caretaker to put the folding sign outside before the first group arrives?",
+      "The last bus to the station leaves shortly after sunset. I think the cyclists will want a dry place to leave their bags. The shed behind the building has an empty shelf and a strong lock. Please remind me to give the key back to the owner when we finish. We can wash the cloths in the morning and return the borrowed tools after lunch."
+    ],
+    "probes": [
+      {"id":"en-join","position":"start","input":"Could you leave the sample prints on the. Counter by the window?","expected":"Could you leave the sample prints on the counter by the window?"},
+      {"id":"en-grammar","position":"middle","input":"Both wooden handles is loose and the spare roller needs a new cover.","expected":"Both wooden handles are loose and the spare roller needs a new cover."},
+      {"id":"en-revision","position":"end","input":"Please reserve 14 places, sorry, make that 16 places for the morning group.","expected":"Please reserve 16 places for the morning group."},
+      {"id":"en-keep","position":"middle","input":"Would you prefer the blue paper or the green paper? I haven't ordered either yet."}
+    ]
+  },
+  {
+    "id": "ru",
+    "context": [
+      "Вечером наша группа поедет за город наблюдать за звёздами. На холме есть ровная площадка с хорошим видом на южную часть неба.",
+      "Дорога к площадке проходит через сосновый лес. За мостом нужно повернуть направо и ехать до деревянной ограды. Машины можно оставить рядом с домиком лесника. Дальше мы пойдём пешком.",
+      "Ветер обычно стихает ближе к закату. На вершине гораздо холоднее, чем внизу, так что стоит взять тёплую одежду и запасные перчатки. Я могу помочь с установкой оборудования. Сначала мы покажем гостям самые яркие созвездия и объясним, как пользоваться картой неба.",
+      "Если к ночи придут облака, у нас останется время на прогулку вдоль реки. Там недавно построили небольшую беседку с длинными скамейками и столом. В домике можно набрать горячей воды для чая. Не забудь предупредить родителей, что возле леса почти нет связи. Я думаю, лучше заранее договориться о месте встречи на обратном пути.",
+      "Несколько ребят собираются фотографировать звёзды и потом сделать выставку в школьном коридоре. Для этого им нужно найти устойчивое место подальше от тропинки. Свет от фонарей может испортить снимки. Попроси остальных двигаться по краю площадки и не включать вспышку. В конце вечера мы вместе соберём вещи и проверим, не осталось ли на траве крышек от объективов. Самые удачные кадры можно будет напечатать в местной мастерской."
+    ],
+    "probes": [
+      {"id":"ru-join","position":"middle","input":"Можешь положить запасные батарейки в. Боковой карман рюкзака перед поездкой?","expected":"Можешь положить запасные батарейки в боковой карман рюкзака перед поездкой?"},
+      {"id":"ru-grammar","position":"end","input":"Оба телескопа стоит на деревянных подставках рядом с палаткой.","expected":"Оба телескопа стоят на деревянных подставках рядом с палаткой."},
+      {"id":"ru-revision","position":"start","input":"Закажи для группы 7 биноклей, нет, 9 биноклей на вечер.","expected":"Закажи для группы 9 биноклей на вечер."},
+      {"id":"ru-keep","position":"middle","input":"Сможешь забрать нас в 8 или в 9 вечера? Пока не знаю, когда мы освободимся."}
+    ]
+  },
+  {
+    "id": "mix",
+    "context": [
+      "Мы готовим новую версию путеводителя для гостей музея. На первой странице будет карта здания и короткая инструкция для посетителей с детьми.",
+      "В разделе Visitor Guide уже есть фотографии всех залов. Под каждой фотографией стоит подпись на двух языках. Перевод ещё будут проверять сотрудники музея. Я могу помочь с описаниями экспонатов.",
+      "На экране телефона длинные заголовки иногда занимают три строки. Давай посмотрим, как они выглядят при крупном размере шрифта. Кнопку Back лучше оставить на прежнем месте. Если понадобится ещё один пример, можно открыть макет для планшета и сравнить отступы.",
+      "Вчера мы обсуждали маршрут для тех, у кого мало времени. Он начинается у центральной лестницы и заканчивается рядом с выходом во двор. Рядом с каждым залом будет значок аудиозаписи. Важно, чтобы посетитель мог вернуться к карте и продолжить прогулку с того же места. Не меняй порядок разделов до встречи с экскурсоводами.",
+      "В тестовой версии пока нет расписания временных выставок. Сотрудники присылают его по электронной почте каждое утро. Возможно, на следующей неделе они смогут обновлять данные самостоятельно. Для этого нужно проверить права доступа и показать им, как сохранить черновик. Сейчас на вкладке Preview видно только начало описания. Можешь уточнить, когда будет готов полный текст? После этого я проверю страницу на старом телефоне и отправлю замечания дизайнеру."
+    ],
+    "probes": [
+      {"id":"mix-join","position":"end","input":"Проверь, пожалуйста, как выглядит кнопка. Start tour на маленьком экране.","expected":"Проверь, пожалуйста, как выглядит кнопка Start tour на маленьком экране."},
+      {"id":"mix-grammar","position":"start","input":"В английской версии есть такая строка. The tickets is valid until closing time.","expected":"В английской версии есть такая строка. The tickets are valid until closing time."},
+      {"id":"mix-revision","position":"middle","input":"Добавь ссылку на Gift Shop, нет, на Museum Cafe внизу страницы.","expected":"Добавь ссылку на Museum Cafe внизу страницы."},
+      {"id":"mix-keep","position":"middle","input":"Оставь подпись «Do not touch» без изменений. Не переводи её на русский."}
+    ]
+  }
+]

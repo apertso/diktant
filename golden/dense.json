@@ -1,0 +1,32 @@
+[
+  {
+    "id": "en-archive",
+    "input": "So I was looking at the old maps yesterday. And I think that we could probably keep the large sheets in the drawer by the window. Could you check how much. Space is left in there? I mean, could you check how much space is left in there before we order another cabinet? The smaller maps are already in folders. Please don't move those until the labels arrive.",
+    "expected": "So I was looking at the old maps yesterday. And I think that we could probably keep the large sheets in the drawer by the window. Could you check how much space is left in there before we order another cabinet? The smaller maps are already in folders. Please don't move those until the labels arrive."
+  },
+  {
+    "id": "en-orchard",
+    "input": "I spoke to the gardener this morning. The apple trees by the gate is ready for pruning. The ones behind the shed can wait until next month. We should probably book a trailer for Tuesday, sorry, make that Thursday. Could you find out whether the rental office can. Deliver it before lunch? I can pick it up myself if they can't. Either way, please keep the driveway clear until the branches are gone.",
+    "expected": "I spoke to the gardener this morning. The apple trees by the gate are ready for pruning. The ones behind the shed can wait until next month. We should probably book a trailer for Thursday. Could you find out whether the rental office can deliver it before lunch? I can pick it up myself if they can't. Either way, please keep the driveway clear until the branches are gone."
+  },
+  {
+    "id": "ru-radio",
+    "input": "Вчера мы обсуждали обсуждали программу для школьного радио. Кажется, у нас осталось несколько минут в конце выпуска. Можно поставить короткое интервью с тренером. Ты можешь спросить у него. Когда ему удобно прийти на запись? Лучше договориться на среду, нет, на четверг после занятий. Я могу подготовить вопросы, если ты займёшься звуком. Только не отправляй пока анонс в общий чат. Сначала нужно получить согласие всех участников.",
+    "expected": "Вчера мы обсуждали программу для школьного радио. Кажется, у нас осталось несколько минут в конце выпуска. Можно поставить короткое интервью с тренером. Ты можешь спросить у него, когда ему удобно прийти на запись? Лучше договориться на четверг после занятий. Я могу подготовить вопросы, если ты займёшься звуком. Только не отправляй пока анонс в общий чат. Сначала нужно получить согласие всех участников."
+  },
+  {
+    "id": "ru-pottery",
+    "input": "В мастерской освободился большой стол у окна. Думаю, в следующую субботу там можно провести занятие для начинающих. Мы вчера проверил запас глины и нашли ещё две коробки с инструментами. Сможешь уточнить, сколько человек. Уже записалось на занятие? Нужно подготовить 18 фартуков, нет, 16 фартуков для гостей и ещё 2 для преподавателей. Не покупай новые кисти, пока я не посмотрю, что осталось на складе.",
+    "expected": "В мастерской освободился большой стол у окна. Думаю, в следующую субботу там можно провести занятие для начинающих. Мы вчера проверили запас глины и нашли ещё две коробки с инструментами. Сможешь уточнить, сколько человек уже записалось на занятие? Нужно подготовить 16 фартуков для гостей и ещё 2 для преподавателей. Не покупай новые кисти, пока я не посмотрю, что осталось на складе."
+  },
+  {
+    "id": "mix-keys",
+    "input": "Вчера я открыл раздел Keyboard Shortcuts и заметил, что в списке дважды встречается одна команда. Можешь посмотреть почему. Она появилась второй раз после обновления? На старом ноутбуке всё работает как раньше. Я пока не уверен, что проблема связана с настройками. Проверь проверь сначала версию для Windows, а потом версию для Linux. Если понадобится, я могу записать короткое видео. Только не закрывай задачу до ответа от команды поддержки.",
+    "expected": "Вчера я открыл раздел Keyboard Shortcuts и заметил, что в списке дважды встречается одна команда. Можешь посмотреть, почему она появилась второй раз после обновления? На старом ноутбуке всё работает как раньше. Я пока не уверен, что проблема связана с настройками. Проверь сначала версию для Windows, а потом версию для Linux. Если понадобится, я могу записать короткое видео. Только не закрывай задачу до ответа от команды поддержки."
+  },
+  {
+    "id": "mix-route",
+    "input": "We've finished the first version of the audio guide for the ferry. Please keep the Russian announcement in the original language. It should say «Следующая остановка у маяка». The English captions is already in the shared folder. Could you check whether the last line. Fits on the screen? I think we should play the recording twice before the boat leaves. Please don't change the timing until you've heard the new music. We can ask the crew for feedback after the first trip.",
+    "expected": "We've finished the first version of the audio guide for the ferry. Please keep the Russian announcement in the original language. It should say «Следующая остановка у маяка». The English captions are already in the shared folder. Could you check whether the last line fits on the screen? I think we should play the recording twice before the boat leaves. Please don't change the timing until you've heard the new music. We can ask the crew for feedback after the first trip."
+  }
+]

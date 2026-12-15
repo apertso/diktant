@@ -2,6 +2,14 @@
 
 Use the [benchmark instructions](../README.md#comparing-whole-message-editors) to collect a new run. Keep paired reports in a dated folder. Add a decision entry with the conditions, tradeoffs and unresolved failures. Leave earlier reports intact.
 
+## 15 December 2026 · Reviewing late Groq replies on Windows
+
+**Decision.** Keep the 940 ms automatic deadline. Offer a checked late edit for manual copying in Recent dictations for requests that finish within three seconds of Stop. Adopt the Qwen prompt labeled `minimal` and verify mixed-language retractions against the surrounding words. In the [follow-up study](2026-12-15/review/README.md), 15 of 24 late results were exact corrections. A wrong-alphabet repair lost required metadata in the regression run and fell back to the original.
+
+## 15 December 2026 · Dictation length and the Groq deadline
+
+**Keep the current prompt and deadline.** In the [length study](2026-12-15/lengths/README.md), Windows timed out on 21 of 24 trials with 149–244 words. In a separate run allowing late replies, 18 of those 24 drafts eventually matched after validation. The shorter prompt produced more correct text but also more rejected replies. Returning only changes missed 19 necessary fixes. Test a reviewable late suggestion for long dictations and investigate rejected edits with fresh controls before changing the app.
+
 ## 15 December 2026 · Whole-message editing on Windows
 
 **Decision.** Use Gemma 4 E2B for ordinary dictation in both languages. Reserve Murmur LFM3 for likely self-corrections in Russian and mixed speech. Keep one model per take, the existing retry limits and the original draft. Keep Qwen 3.8 27B for optional Groq editing.

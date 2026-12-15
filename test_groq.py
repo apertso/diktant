@@ -1,17 +1,39 @@
 """Groq tests use synthetic messages, mocked keys and no live requests."""
 
 import json
+import unittest
+from concurrent.futures import Future, wait
 from threading import Event
 from time import perf_counter
-import unittest
 from unittest.mock import patch
 
-from cloud_keys import CloudError
 import groq_editor
-from smart import check_groq_reply, polish_message
+from cloud_keys import CloudError
+from smart import GroqReview, check_groq_reply, polish_message
 
 
 class GroqReviewTests(unittest.TestCase):
+    def test_only_a_supported_retracted_phrase_can_disappear_from_mixed_speech(self):
+        source = "Переключи режим на Warm Light, нет, на Cool White после заката."
+        result = "Переключи режим на Cool White после заката."
+        pair = [["Warm Light", "Cool White"]]
+        self.assertEqual(check_groq_reply(source, result, pair), (result, ""))
+        for raw, candidate, changes in [
+            (source, result, []),
+            (source, result, [["Warm", "Cool White"]]),
+            (source, result.replace("после заката", ""), pair),
+            (source, result.replace("режим", "таймер"), pair),
+            (source.replace("нет,", "или"), result, pair),
+            (source.replace(", нет,", "и"), result, pair),
+            (source.replace("нет,", "затем"), result, pair),
+            (source.replace("нет,", "нет, сохрани PDF,"), result, pair),
+            ("Оставь UI. " + source, result, pair),
+            ("«" + source + "»", "«" + result + "»", pair),
+            (source.replace("Warm Light", "React"), result, [["React", "Cool White"]]),
+        ]:
+            with self.subTest(raw=raw, candidate=candidate, changes=changes):
+                self.assertTrue(check_groq_reply(raw, candidate, changes)[1])
+
     def test_replacement_metadata_does_not_authorize_rewriting_a_quotation(self):
         for left, right in [('“', '”'), ('«', '»'), ('"', '"')]:
             source = f'The card says {left}Pick 4, no, make that 6{right}.'
@@ -295,3 +317,68 @@ class GroqRuntimeTests(unittest.TestCase):
         finally:
             release.set()
         self.assertTrue(closed.wait(1))
+
+    def test_late_review_reuses_one_request_and_leaves_next_take_free(self):
+        release = Event()
+        self.addCleanup(release.set)
+        raw = "Both curtains is open."
+        fixed = "Both curtains are open."
+        self.reply(fixed)
+        self.conn.getresponse.side_effect = lambda: (release.wait(2), self.response)[1]
+        start = perf_counter()
+        stopped = start - 0.78
+        review = GroqReview(stopped)
+        text, note = polish_message(raw, "groq", stopped=stopped, review=review)
+        self.assertLess(perf_counter() - start, 0.5)
+        self.assertEqual((text, note), (raw, "Polish timed out"))
+        self.assertIsNone(review.poll())
+        second = GroqReview(perf_counter())
+        self.assertIsNot(review.client, second.client)
+        with patch.object(second.client, "rewrite", return_value=json.dumps({"text": self.draft})):
+            self.assertEqual(polish_message(self.draft, "groq", review=second), (self.draft, ""))
+        self.assertIsNone(second.job)
+        release.set()
+        review.job.result(timeout=1)
+        self.assertEqual(review.poll(), (fixed, ""))
+        self.conn.request.assert_called_once()
+
+    def test_late_unsafe_edits_and_expired_or_discarded_reviews_are_never_suggestions(self):
+        raw = "Нам нужно 8 ламп."
+        for action in ("reject", "expire", "cancel", "failure"):
+            release = Event()
+            self.addCleanup(release.set)
+            self.reply("Нам нужно 9 ламп.")
+            self.response.status = 503 if action == "failure" else 200
+            self.conn.getresponse.side_effect = lambda event=release: (event.wait(2), self.response)[1]
+            stopped = perf_counter() - 0.83
+            review = GroqReview(stopped)
+            with self.subTest(action=action):
+                self.assertEqual(polish_message(raw, "groq", stopped=stopped, review=review)[0], raw)
+                if action == "expire":
+                    review.deadline = perf_counter() - 1
+                    self.assertEqual(review.poll(), ("", "Groq timed out"))
+                if action == "cancel":
+                    review.abort.set()
+                release.set()
+                self.assertFalse(wait([review.job], timeout=1).not_done)
+                text, issue = review.poll()
+                self.assertIn(text, (raw, ""))
+                self.assertTrue(issue)
+                if action == "reject":
+                    self.assertIn("numbers changed", issue)
+        self.assertEqual(self.conn.request.call_count, 4)
+
+    def test_review_never_starts_an_expired_request(self):
+        stopped = perf_counter() - 1
+        review = GroqReview(stopped)
+        self.assertEqual(polish_message(self.draft, "groq", stopped=stopped, review=review),
+                         (self.draft, "Polish timed out"))
+        self.assertIsNone(review.job)
+        self.conn.request.assert_not_called()
+
+    def test_cancelled_before_worker_start_has_no_late_suggestion(self):
+        review = GroqReview(perf_counter())
+        review.job = Future()
+        review.job.cancel()
+        self.assertEqual(review.poll(), ("", "Cancelled"))
+        self.conn.request.assert_not_called()

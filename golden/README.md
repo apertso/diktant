@@ -40,6 +40,32 @@ The scorer takes a callable. To test a different runtime without changing Diktan
 
 Keep selected paired reports and a short decision record in [results](results/README.md). Record the hypothesis, model version, conditions, regressions and reason for keeping or rejecting the change. Use fresh, anonymized wording and unrelated topics in both languages for each new validation round. Once a failure guides tuning it belongs to regression coverage. Rotate in new unseen cases before claiming generalization. Keep previous references and reports together when versioning a suite. Never put benchmark examples in a production prompt.
 
+## Dictation length and prompt comparisons
+
+Read the [Windows length study](results/2026-12-15/lengths/README.md) or replay a saved report offline from the project root.
+
+```powershell
+$python = ".\.venv\Scripts\python.exe"
+& $python benchmark_lengths.py --report golden/results/2026-12-15/lengths/paired.jsonl
+```
+
+Each new run writes a separate file in `.bench/length-study`. Use `--local` for 24 trials after two Ollama warm-ups. Only `--groq` sends synthetic text using the configured key. API charges may apply.
+
+| Argument | Trials | What it measures |
+|---|---:|---|
+| `--groq paired` | 144 | Current and shorter prompts, randomized within each draft |
+| `--groq deadline` | 72 | Current Windows Groq editor with actual cancellation |
+| `--groq spans` | 72 | Experimental reply with only literal replacements |
+| `--groq dense` | 36 | All three prompts on six multi-error drafts and six matching controls |
+| `--groq tuning` | 112 | Original and alternative instructions on 56 familiar cases |
+| `--groq verification` | 84 | Three Qwen prompts on 28 [review cases](review.json) |
+| `--groq regression` | 192 | Original and selected prompts on 96 regression cases |
+| `--groq history` | 52 | Actual desktop timing policy, with late outcomes reported separately |
+
+[Length cases](lengths.json) grow around a fixed edit or control. [Dense cases](dense.json) include several interacting problems. All scores compare with the original input, so local preprocessing can earn a correction. For prompt comparisons the runner waits for late replies to distinguish a bad edit from a missed deadline. The deadline run uses the app's own timer. All modes assume 320 ms of recognition and exclude insertion. Reporting validates the fixture fingerprint and trial counts.
+
+The [late review experiment](results/2026-12-15/review/README.md) records the prompt change. New runs labeled `current` use the installed instructions. The original prompt remains available as `baseline` for direct comparisons. Check the prompt hashes in the JSONL header when comparing different runs. The history runner waits for each pending review before starting the next trial. Its `stop_ms` is the initial decision, and `review_ms` is the time from Stop to the later outcome. Only an accepted change is eligible to appear as a suggestion.
+
 ## What is measured
 
 - [Revisions](revisions.json) tests **On-device AI** after recognition. Run `.\golden.cmd --revisions` with both Ollama models available. It checks the exact finished message, separates corrections from unchanged replies and counts rejected edits and timeouts even when fallback gives the expected text. The timer includes cleanup, model calls, retries and checks. It excludes recognition and pasting.
