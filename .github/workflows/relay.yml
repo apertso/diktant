@@ -1,7 +1,8 @@
 name: Key sync relay
 
 # Deploys independently of app releases. Deployment runs only when the
-# RELAY_HOST secret is configured.
+# RELAY_HOST secret is configured. A host can override the listen address
+# with a systemd drop-in; the health check follows it.
 on:
   push:
     branches: [main]
@@ -23,15 +24,18 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      # Static musl binary: runs on any Linux host regardless of its glibc.
       - name: Build and test
         working-directory: lite
         run: |
-          cargo build --locked --release -p diktant-relay
+          sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --locked --release -p diktant-relay --target x86_64-unknown-linux-musl
           cargo build --locked -p diktant-core --example sync_check
-          DIKTANT_RELAY_DB="$RUNNER_TEMP/relay.db" target/release/diktant-relay &
+          DIKTANT_RELAY_DB="$RUNNER_TEMP/relay.db" target/x86_64-unknown-linux-musl/release/diktant-relay &
           sleep 1
           target/debug/examples/sync_check http://127.0.0.1:8787
-          cp target/release/diktant-relay server/deploy/diktant-relay.service "$RUNNER_TEMP/"
+          cp target/x86_64-unknown-linux-musl/release/diktant-relay server/deploy/diktant-relay.service "$RUNNER_TEMP/"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: diktant-relay
@@ -71,5 +75,6 @@ jobs:
             sudo systemctl enable diktant-relay
             sudo systemctl restart diktant-relay
             sleep 1
-            curl -fsS http://127.0.0.1:8787/health'
+            addr=$(systemctl show diktant-relay -p Environment --value | tr " " "\n" | sed -n "s/^DIKTANT_RELAY_ADDR=//p" | tail -1)
+            curl -fsS "http://${addr:-127.0.0.1:8787}/health"'
           rm ~/.ssh/id_ed25519
