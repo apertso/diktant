@@ -5,6 +5,8 @@ pub mod asr;
 pub mod azure;
 pub mod editing;
 mod ffi;
+#[cfg(not(target_os = "android"))]
+pub mod google_sync;
 pub mod models;
 pub mod net;
 pub mod session;

@@ -5,7 +5,7 @@ fn main() {
     let parts: Vec<&str> = version.split('.').collect();
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let manifest = std::fs::canonicalize("res/app.manifest").unwrap();
-    let icon = std::fs::canonicalize("../../desktop/diktant.ico").unwrap();
+    let icon = std::fs::canonicalize("res/diktant.ico").unwrap();
     let rc = format!(r#"#include <winver.h>
 1 ICON "{icon}"
 1 24 "{manifest}"
@@ -37,5 +37,6 @@ END
     std::fs::write(&path, rc).unwrap();
     println!("cargo:rerun-if-changed=../version.json");
     println!("cargo:rerun-if-changed=res/app.manifest");
+    println!("cargo:rerun-if-changed=res/diktant.ico");
     embed_resource::compile(&path, embed_resource::NONE).manifest_required().unwrap();
 }

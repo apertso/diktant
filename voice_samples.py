@@ -9,12 +9,9 @@ from pathlib import Path
 import wave
 
 import sounddevice as sd
-from PySide6.QtCore import QSettings
 
 from benchmark_asr import load_reviews, score, summary
-from desktop.engine import devices, input_options
-from diktant import playback
-from speech import FRAMES_PER_SECOND, RATE, SAMPLES, Session, load_asr
+from speech import FRAME_BYTES, FRAMES_PER_SECOND, RATE, SAMPLES, Session, load_asr
 
 FOLDER = Path(__file__).resolve().parent / "voice-samples"
 PROMPTS = (
@@ -31,11 +28,20 @@ PROMPTS = (
 )
 
 
+def playback(session, path):
+    with wave.open(str(path), "rb") as wav:
+        if (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) != (RATE, 1, 2):
+            raise ValueError(f"{path.name}: expected 16 kHz mono PCM16 WAV")
+        while data := wav.readframes(SAMPLES):
+            session.add(data.ljust(FRAME_BYTES, b"\0"))
+
+
 def capture(device):
     import msvcrt
 
     frames = []
-    with sd.RawInputStream(**input_options(device)) as mic:
+    with sd.RawInputStream(device=device, channels=1, samplerate=RATE, blocksize=SAMPLES,
+                           dtype="int16", latency="low") as mic:
         print("Recording now. Enter stops, Esc discards. Maximum 30 seconds.", flush=True)
         for _ in range(30 * FRAMES_PER_SECOND):
             data, lost = mic.read(SAMPLES)
@@ -60,8 +66,7 @@ def collect(folder):
     import winsound
 
     folder.mkdir(exist_ok=True)
-    name = QSettings("Diktant", "Desktop").value("device", "System default")
-    device = devices().get(name)
+    device = None  # System default input
     print(f"Diktant voice samples\nMicrophone: {sd.query_devices(device, 'input')['name']}")
     print(f"Accepted recordings stay in {folder}\nNo uploads during recording. Read naturally or edit the prompt.")
     for index, prompt in enumerate(PROMPTS, 1):
@@ -106,7 +111,7 @@ def compare(folder):
     for path in paths:
         reference = path.with_suffix(".txt").read_text(encoding="utf-8").strip()
         with closing(Session(model)) as session:
-            playback(session, path, realtime=False)
+            playback(session, path)
             text, _ = session.finish()
         digest = sha256(path.read_bytes()).hexdigest()
         result = score(digest, reference, text, reviews)

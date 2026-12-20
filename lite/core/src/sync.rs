@@ -46,17 +46,17 @@ pub struct Device { pub id: String, pub name: String, pub approved: bool, pub ve
 #[derive(Debug, Clone, PartialEq)]
 pub struct Change { pub name: String, pub value: Option<String> }
 
-fn random<const N: usize>() -> [u8; N] {
+pub(crate) fn random<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
     SystemRandom::new().fill(&mut b).expect("system randomness");
     b
 }
 
-fn key32(b64: &str) -> Result<[u8; 32], CoreError> {
+pub(crate) fn key32(b64: &str) -> Result<[u8; 32], CoreError> {
     B64.decode(b64).ok().and_then(|v| v.try_into().ok()).ok_or_else(|| fail("Invalid sync key"))
 }
 
-fn seal(key: &[u8; 32], aad: &str, plain: &[u8]) -> String {
+pub(crate) fn seal(key: &[u8; 32], aad: &str, plain: &[u8]) -> String {
     let k = LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, key).expect("key"));
     let nonce = random::<12>();
     let mut buf = plain.to_vec();
@@ -66,7 +66,7 @@ fn seal(key: &[u8; 32], aad: &str, plain: &[u8]) -> String {
     B64.encode(out)
 }
 
-fn open(key: &[u8; 32], aad: &str, sealed: &str) -> Result<Vec<u8>, CoreError> {
+pub(crate) fn open(key: &[u8; 32], aad: &str, sealed: &str) -> Result<Vec<u8>, CoreError> {
     let data = B64.decode(sealed).map_err(|_| fail("Sync data damaged"))?;
     if data.len() < 12 + 16 { return Err(fail("Sync data damaged")); }
     let k = LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, key).expect("key"));

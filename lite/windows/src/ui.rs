@@ -131,7 +131,7 @@ impl Canvas {
         }
     }
 
-    /// The Lucide-style microphone mark from desktop/art.py, stroked in a 24-unit box.
+    /// The Lucide-style microphone mark, stroked in a 24-unit box.
     fn mic(&mut self, c: Rgba, size: f32, weight: f32) {
         let k = size / 24.0;
         let half = weight * k / 2.0;

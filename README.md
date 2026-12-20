@@ -27,7 +27,7 @@ To use Azure, open **Settings** on desktop or **Speech settings** on Android. En
 - **Azure** receives audio after you stop. Cancel before stopping to discard the recording.
 - **Groq** receives the transcript and editing instructions only when you select Groq cleanup. It receives no audio.
 - **Local dictation** uses GigaAM with local editing or editing turned off. Native apps download GigaAM for offline use and fallback.
-- **Storage and sync.** History, dictionaries and optional Windows recordings stay on your device. Set up Azure separately on each device. Optional desktop sync covers only the Groq key. Apps also connect for model downloads and updates.
+- **Storage and sync.** History and dictionaries stay on your device. Set up Azure separately on each device. Optional desktop sync covers only the Groq key. Apps also connect for model downloads and updates.
 
 ## Development
 
@@ -54,13 +54,17 @@ bash lite/macos/build.sh
 .\android\gradlew.bat -p android assembleRelease
 ```
 
-**Legacy Python desktop (Windows)** needs Python 3.11 and uv.
+**Benchmarks and regression tools** (`golden.cmd`, `benchmark_*.py`) need Python 3.11 and uv.
 
 ```powershell
 uv venv --python 3.11 .venv
-uv pip install -r requirements-windows.txt
-.\diktant.cmd --setup
-.\install-desktop.ps1
+uv pip install -r requirements.txt
+```
+
+**Read recent dictations** from the running Windows app as JSON. History stays in memory and Quit clears it.
+
+```powershell
+.\diktant.ps1 --history 3
 ```
 
 **Transcribe a clip** with the shared core. Convert it first with `ffmpeg -i input.wav -ac 1 -ar 16000 -c:a pcm_s16le sample.wav`.

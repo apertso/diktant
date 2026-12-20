@@ -96,7 +96,7 @@ impl GigaAm {
         })
     }
 
-    /// 16 kHz mono PCM16. Short input is padded to one second like the desktop.
+    /// 16 kHz mono PCM16. Short input is padded to one second.
     pub fn recognize(&self, pcm: &[i16]) -> Result<String, AsrError> {
         let (features, frames) = self.features(pcm)?;
         let (encoded, len) = self.encode(features, frames)?;

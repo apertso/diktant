@@ -274,19 +274,6 @@ class GroqRuntimeTests(unittest.TestCase):
         self.key.assert_not_called()
         self.connect.assert_not_called()
 
-    def test_terminal_shows_full_stop_time_separately_from_edit_time(self):
-        from contextlib import redirect_stdout
-        from io import StringIO
-
-        import diktant
-
-        stopped = perf_counter()
-        times = [stopped + 0.25, stopped + 0.60]
-        with patch("diktant.perf_counter", side_effect=times), redirect_stdout(StringIO()) as out:
-            diktant.show_polished(self.draft, "groq", stopped=stopped)
-        self.assertIn("edit 0.350 s  |  after Stop 0.600 s  within 1 s", out.getvalue())
-        self.assertNotIn("fake-key", out.getvalue())
-
     def test_cancel_during_handshake_sends_nothing(self):
         discard = Event()
         self.conn.connect.side_effect = discard.set

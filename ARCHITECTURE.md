@@ -20,14 +20,13 @@ microphone ─▶ WebRTC VAD + segmentation ─▶ GigaAM (RTen) ─▶ optional
 | [`lite/macos`](lite/macos) | macOS app (AppKit) |
 | [`android`](android) | Android app |
 | [`lite/server`](lite/server) | Key sync relay |
-| [`desktop`](desktop) | Legacy Python desktop app for Windows |
 | [`golden`](golden) | Bilingual test clips, regression cases and [benchmark results](golden/results/README.md) |
 
 ## Design rules
 
 These hold across all apps:
 
-- **Recording:** Starts only after you activate it and lasts at most five minutes. History stays in memory. The Windows desktop can keep up to 40 recordings, but only if you opt in.
+- **Recording:** Starts only after you activate it and lasts at most five minutes. History stays in memory. On Windows, `DiktantLite.exe --history` can read it from the running app in the same session.
 - **Cloud editing:** Used only if you explicitly choose it, and only the current text is sent. Groq must answer within 940 ms of Stop, counting recognition. Later suggestions are shown for manual review only.
 - **Editing:** Edits may resolve self-corrections, but must keep separate requests, intent, uncertainty, names, numbers and language switches. Your dictionary is applied once, after editing.
 - **Keys:** A saved key takes precedence over an environment variable. Environment credentials are never synced, and pairing never turns on cloud editing. Key sync uses single-use invitations, approval on a trusted device, and key rotation when a device is removed. Deleted keys are never restored.

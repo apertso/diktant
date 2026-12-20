@@ -5,7 +5,7 @@ name: Diktant Lite
 on:
   push:
     branches: [main]
-    paths: ['lite/**', 'android/**', 'desktop/diktant.ico', 'scripts/check-bundle-sizes.mjs', '.github/workflows/lite.yml', '.github/workflows/bundle-sizes.yml']
+    paths: ['lite/**', 'android/**', 'scripts/check-bundle-sizes.mjs', '.github/workflows/lite.yml', '.github/workflows/bundle-sizes.yml']
   pull_request:
     paths: ['lite/**', 'android/**', 'scripts/check-bundle-sizes.mjs', '.github/workflows/lite.yml', '.github/workflows/bundle-sizes.yml']
   workflow_dispatch:
@@ -21,7 +21,6 @@ env:
   CARGO_TERM_COLOR: never
   # Clients look for signed metadata at the newest GitHub release.
   DIKTANT_UPDATE_URL: https://github.com/${{ github.repository }}/releases/latest/download/latest.json
-  DIKTANT_RELAY_URL: ${{ vars.DIKTANT_RELAY_URL }}
 
 jobs:
   core:
@@ -56,6 +55,9 @@ jobs:
           persist-credentials: false
       - name: Build
         working-directory: lite
+        env:
+          DIKTANT_GOOGLE_CLIENT_ID: ${{ vars.DIKTANT_GOOGLE_CLIENT_ID }}
+          DIKTANT_GOOGLE_CLIENT_SECRET: ${{ secrets.DIKTANT_GOOGLE_CLIENT_SECRET }}
         run: cargo build --locked --release -p diktant-lite
       - name: Sign (Authenticode, optional)
         if: env.HAS_CERT == 'true'
@@ -164,6 +166,8 @@ jobs:
           echo "MACOS_SIGN_IDENTITY=$MACOS_SIGN_IDENTITY" >> "$GITHUB_ENV"
       - name: Build and package
         env:
+          DIKTANT_GOOGLE_CLIENT_ID: ${{ vars.DIKTANT_GOOGLE_CLIENT_ID }}
+          DIKTANT_GOOGLE_CLIENT_SECRET: ${{ secrets.DIKTANT_GOOGLE_CLIENT_SECRET }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}

@@ -1,6 +1,6 @@
 //! Win32 host: tray, floating bar, Home window, hotkeys and the take lifecycle.
-//! Behaviour follows desktop/app.py: start capture before restyling UI,
-//! insert once into the original field, otherwise keep the draft for Copy.
+//! Start capture before restyling UI, insert once into the original field,
+//! otherwise keep the draft for Copy.
 use crate::audio::{self, Capture};
 use crate::deliver::{self, Clipboard, Field, Focus, Inspector, Paste};
 use crate::install;
@@ -10,7 +10,7 @@ use diktant_core::asr::GigaAm;
 use diktant_core::azure::{self, Azure};
 use diktant_core::editing::{self, Editor};
 use diktant_core::session::{Session, FRAME, LIMIT};
-use diktant_core::sync::{Change, Device, State as SyncState};
+use diktant_core::google_sync::{google_automatic, google_email, google_sync, GoogleAccount, GoogleLogin, GoogleUpdate, SyncData};
 use diktant_core::update::{self, Update};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -34,6 +34,10 @@ pub const WM_EVENT: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
 pub const WM_REVEAL: u32 = WM_APP + 3;
 pub const WM_EXIT: u32 = WM_APP + 4;
+// WM_COPYDATA queries from `DiktantLite.exe --status` and `--history` in the same session.
+pub const IPC_STATUS: usize = 0x444B_0001;
+pub const IPC_HISTORY: usize = 0x444B_0002;
+pub const IPC_REPLY: usize = 0x444B_00FF;
 const T_POLL: usize = 1;
 const T_CHORD: usize = 2;
 const T_RESTORE: usize = 3;
@@ -41,6 +45,7 @@ const T_NOTICE: usize = 4;
 const T_ANIM: usize = 5;
 const T_UPDATES: usize = 6;
 const T_HOVER: usize = 7;
+const T_SYNC: usize = 8;
 const HK_MAIN: i32 = 0x6411;
 const HK_CANCEL: i32 = 0x6412;
 const CTRL_WIN: &str = "Ctrl + Win";
@@ -64,15 +69,15 @@ const B_KEY_SAVE: u16 = 124; const B_KEY_DEL: u16 = 125; const X_BAR: u16 = 126;
 const X_UPDATES: u16 = 128; const B_CHECK: u16 = 129; const E_DICT: u16 = 130; const B_DICT: u16 = 131;
 const C_SPEECH: u16 = 132; const E_RESOURCE: u16 = 133; const E_AZURE: u16 = 134;
 const B_AZURE_SAVE: u16 = 135; const B_AZURE_DEL: u16 = 136;
-const E_RELAY: u16 = 140; const B_CREATE: u16 = 141; const E_INVITE: u16 = 142; const B_JOIN: u16 = 143;
-const B_INVITE: u16 = 144; const E_CODE: u16 = 145; const L_DEVICES: u16 = 146; const B_APPROVE: u16 = 147;
-const B_REVOKE: u16 = 148; const X_SYNC_GROQ: u16 = 149; const B_SYNC: u16 = 150; const B_LEAVE: u16 = 151;
+const B_GOOGLE: u16 = 140; const E_PASS: u16 = 141; const E_CONFIRM: u16 = 142; const B_UNLOCK: u16 = 143;
+const B_USE_DRIVE: u16 = 144; const B_KEEP: u16 = 145;
+const B_SYNC: u16 = 150; const B_LEAVE: u16 = 151;
 const M_OPEN: usize = 1; const M_SETTINGS: usize = 2; const M_BAR: usize = 3; const M_UPDATES: usize = 4; const M_QUIT: usize = 5;
 
 #[derive(Clone)]
-pub struct Draft { pub text: String, pub original: String, pub seconds: f64, pub note: String }
+pub struct Draft { pub text: String, pub original: String, pub seconds: f64, pub note: String, pub recognition: &'static str }
 
-struct Entry { draft: Draft, time: String, issue: String }
+struct Entry { draft: Draft, time: String, stamp: String, inserted: bool, issue: String }
 
 pub enum Event {
     Model(Result<Arc<GigaAm>, String>),
@@ -82,11 +87,9 @@ pub enum Event {
     Update(Result<Option<Update>, String>, bool),
     UpdateProgress(u64, u64),
     UpdateReady(Result<PathBuf, String>),
-    Sync(SyncResult),
+    Login(Result<Arc<GoogleAccount>, diktant_core::CoreError>),
+    Sync(Result<GoogleUpdate, diktant_core::CoreError>),
 }
-
-#[derive(Default)]
-pub struct SyncResult { state: Option<Option<String>>, status: String, devices: Option<Vec<Device>>, code: Option<String>, changes: Vec<Change> }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Stage { Loading, NoModel, Idle, Starting, Recording, Processing }
@@ -119,8 +122,8 @@ struct Controls {
     shortcut: HWND, warn: HWND, device: HWND, editor: HWND, key: HWND, key_state: HWND, bar: HWND, startup: HWND,
     updates: HWND, dict: HWND,
     speech: HWND, resource: HWND, azure_key: HWND, azure_state: HWND,
-    relay: HWND, sync_status: HWND, create: HWND, invite_in: HWND, join: HWND, invite: HWND, code: HWND,
-    devices: HWND, approve: HWND, revoke: HWND, sync_groq: HWND, sync_now: HWND, leave: HWND,
+    account: HWND, sync_status: HWND, sign_in: HWND, pass_help: HWND, pass: HWND, confirm_label: HWND,
+    confirm: HWND, unlock: HWND, use_drive: HWND, keep: HWND, sync_now: HWND, leave: HWND,
 }
 
 pub struct App {
@@ -131,7 +134,8 @@ pub struct App {
     view: BarView, levels: VecDeque<f32>, notice_until: Option<Instant>, tick: u32, reveal: f32, hover: bool,
     model_cancel: Option<Arc<AtomicBool>>, model_progress: Option<(u64, u64)>, model_error: String,
     update: Option<Update>, update_note: String, update_cancel: Option<Arc<AtomicBool>>, update_file: Option<PathBuf>,
-    apply_when_idle: bool, sync: Option<String>, sync_devices: Vec<Device>, sync_busy: bool, sync_status: String,
+    apply_when_idle: bool, sync: Option<String>, login: Option<Arc<GoogleLogin>>, account: Option<Arc<GoogleAccount>>,
+    sync_input: Option<SyncData>, sync_status: String, conflict: Option<GoogleUpdate>,
     closing: bool,
 }
 
@@ -150,11 +154,13 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|a| a.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(f)))
 }
 
-fn now_label() -> String {
+/// Local time as a short label for Home and as an ISO stamp for --history.
+fn now_label() -> (String, String) {
     unsafe {
         let mut t: SYSTEMTIME = std::mem::zeroed();
         windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t);
-        format!("{:02}:{:02}", t.wHour, t.wMinute)
+        (format!("{:02}:{:02}", t.wHour, t.wMinute),
+         format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond))
     }
 }
 
@@ -198,13 +204,16 @@ pub fn run(start_hidden: bool) -> i32 {
             model: None, stage: Stage::Loading, take: None, history: Vec::new(), hotkey: None, esc: false, chord: Chord::default(),
             view: BarView::Hidden, levels: VecDeque::from(vec![0.0; 23]), notice_until: None, tick: 0, reveal: 0.0, hover: false,
             model_cancel: None, model_progress: None, model_error: String::new(), update: None, update_note: String::new(),
-            update_cancel: None, update_file: None, apply_when_idle: false, sync: store::load_sync(), sync_devices: Vec::new(),
-            sync_busy: false, sync_status: String::new(), closing: false,
+            update_cancel: None, update_file: None, apply_when_idle: false, sync: store::load_sync(),
+            login: None, account: None, conflict: None,
+            sync_input: None, sync_status: String::new(), closing: false,
         };
         app.tray(NIM_ADD);
         app.load_settings_ui();
         app.select_tab(0);
         app.start_model();
+        app.sync_now(true);
+        SetTimer(main, T_SYNC, 60_000, None);
         if app.settings.check_updates { app.check_updates(false); }
         SetTimer(main, T_UPDATES, 6 * 3600 * 1000, None);
         if !start_hidden { ShowWindow(main, SW_SHOW); }
@@ -229,7 +238,7 @@ fn build(ui: &Ui, p: HWND) -> Controls {
     let combo = WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32;
     let edit = WS_TABSTOP | ES_AUTOHSCROLL as u32;
     let c = |class: &str, text: &str, style: u32, x, y, w, h, id| ui.control(p, class, text, style, x, y, w, h, id);
-    let tabs = [c("BUTTON", "Home", btn, 16, 12, 100, 30, B_HOME), c("BUTTON", "Settings", btn, 122, 12, 100, 30, B_SETTINGS), c("BUTTON", "Key sync", btn, 228, 12, 100, 30, B_SYNCTAB)];
+    let tabs = [c("BUTTON", "Home", btn, 16, 12, 100, 30, B_HOME), c("BUTTON", "Settings", btn, 122, 12, 100, 30, B_SETTINGS), c("BUTTON", "Sync", btn, 228, 12, 100, 30, B_SYNCTAB)];
     // Home
     let status = c("STATIC", "", st, 16, 58, 508, 30, 0);
     unsafe { SendMessageW(status, WM_SETFONT, ui.bold as WPARAM, 1); }
@@ -276,33 +285,31 @@ fn build(ui: &Ui, p: HWND) -> Controls {
     let dict_save = c("BUTTON", "Save dictionary", btn, 16, 548, 140, 30, B_DICT);
     let ver = c("STATIC", &format!("Diktant Lite {} (build {}) · multilingual voice typing", diktant_core::VERSION, diktant_core::BUILD), st, 16, 600, 508, 20, 0);
     // Sync
-    let y1 = c("STATIC", "Optional. Syncs only the provider keys you select, end-to-end encrypted. The relay cannot read or recover them. Pairing never turns on cloud editing.", st, 16, 58, 508, 40, 0);
-    let y2 = c("STATIC", "Relay", st, 16, 108, 100, 20, 0);
-    let relay = c("EDIT", "", edit, 120, 104, 404, 26, E_RELAY);
-    let sync_status = c("STATIC", "", st, 16, 140, 508, 36, 0);
-    let create = c("BUTTON", "Start sync group", btn, 16, 182, 160, 30, B_CREATE);
-    let y3 = c("STATIC", "Invitation", st, 16, 226, 100, 20, 0);
-    let invite_in = c("EDIT", "", edit, 120, 222, 314, 26, E_INVITE);
-    let join = c("BUTTON", "Join", btn, 440, 220, 84, 30, B_JOIN);
-    let invite = c("BUTTON", "Invite device", btn, 16, 262, 140, 30, B_INVITE);
-    let code = c("EDIT", "", edit | ES_READONLY as u32, 164, 264, 360, 26, E_CODE);
-    let y4 = c("STATIC", "Devices", st, 16, 302, 100, 20, 0);
-    let devices = c("LISTBOX", "", WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY as u32 | LBS_NOINTEGRALHEIGHT as u32, 16, 324, 508, 130, L_DEVICES);
-    let approve = c("BUTTON", "Approve", btn, 16, 462, 100, 30, B_APPROVE);
-    let revoke = c("BUTTON", "Remove device", btn, 122, 462, 130, 30, B_REVOKE);
-    let sync_groq = c("BUTTON", "Sync my saved Groq key", chk, 16, 504, 300, 24, X_SYNC_GROQ);
-    let sync_now = c("BUTTON", "Sync now", btn, 16, 540, 100, 30, B_SYNC);
-    let leave = c("BUTTON", "Leave sync", btn, 122, 540, 120, 30, B_LEAVE);
+    let title = c("STATIC", "Google Drive", st, 16, 58, 508, 30, 0);
+    unsafe { SendMessageW(title, WM_SETFONT, ui.bold as WPARAM, 1); }
+    let intro = c("STATIC", "Sync saved Groq and Azure keys, Azure resource, dictionary and preferences automatically. Your passphrase encrypts them end to end. History stays on this PC.", st, 16, 98, 508, 62, 0);
+    let account = c("STATIC", "", st, 16, 166, 508, 22, 0);
+    let sign_in = c("BUTTON", "Sign in with Google", btn, 16, 196, 184, 32, B_GOOGLE);
+    let sync_now = c("BUTTON", "Sync now", btn, 16, 196, 154, 32, B_SYNC);
+    let leave = c("BUTTON", "Sign out", btn, 214, 196, 120, 32, B_LEAVE);
+    let pass_help = c("STATIC", "", st, 16, 248, 508, 56, 0);
+    let pass = c("EDIT", "", edit | ES_PASSWORD as u32, 16, 308, 380, 28, E_PASS);
+    let confirm_label = c("STATIC", "Confirm sync passphrase", st, 16, 348, 508, 20, 0);
+    let confirm = c("EDIT", "", edit | ES_PASSWORD as u32, 16, 374, 380, 28, E_CONFIRM);
+    let unlock = c("BUTTON", "Unlock and sync", btn, 16, 416, 180, 32, B_UNLOCK);
+    let sync_status = c("STATIC", "", st, 16, 252, 508, 84, 0);
+    let use_drive = c("BUTTON", "Use Drive copy", btn, 16, 350, 150, 32, B_USE_DRIVE);
+    let keep = c("BUTTON", "Use local copy", btn, 178, 350, 150, 32, B_KEEP);
     Controls {
         pages: [
             vec![status, toggle, model, progress, model_btn, l1, history, copy, copy_orig, detail, update, update_btn, later],
             vec![s1, shortcut, warn, s2, device, speech_label, speech, resource_label, resource, azure_label, azure_key, azure_save, azure_del, azure_state,
                  s3, editor, s4, key, key_save, key_del, key_state, bar, startup, updates, check, s5, dict, dict_save, ver],
-            vec![y1, y2, relay, sync_status, create, y3, invite_in, join, invite, code, y4, devices, approve, revoke, sync_groq, sync_now, leave],
+            vec![title, intro, account, sign_in, sync_now, leave, pass_help, pass, confirm_label, confirm, unlock, sync_status, use_drive, keep],
         ],
         tabs, status, toggle, model, model_btn, progress, history, detail, update, update_btn, later, shortcut, warn, device, editor,
-        key, key_state, bar, startup, updates, dict, relay, sync_status, create, invite_in, join, invite, code, devices, approve,
-        revoke, sync_groq, sync_now, leave, speech, resource, azure_key, azure_state,
+        key, key_state, bar, startup, updates, dict, account, sign_in, sync_now, leave, pass_help, pass,
+        confirm_label, confirm, unlock, sync_status, use_drive, keep, speech, resource, azure_key, azure_state,
     }
 }
 
@@ -311,10 +318,11 @@ enum After { Menu(i32, i32), Exit }
 impl App {
     fn select_tab(&mut self, i: usize) {
         if i != 1 { ui::set_text(self.c.azure_key, ""); }
+        if i != 2 { self.clear_passphrase(); }
         self.tab = i;
         for (n, page) in self.c.pages.iter().enumerate() { for &h in page { ui::show(h, n == i); } }
         for (n, &t) in self.c.tabs.iter().enumerate() { unsafe { SendMessageW(t, BM_SETSTATE, (n == i) as usize, 0); } }
-        if i == 2 && self.sync.is_some() && !self.sync_busy { self.sync_op("refresh"); }
+        if i == 2 { self.sync_now(true); }
         self.refresh();
     }
 
@@ -323,19 +331,21 @@ impl App {
         ui::combo_fill(self.c.shortcut, &keys, &self.settings.shortcut);
         let devices: Vec<String> = std::iter::once("System default".to_string()).chain(audio::devices()).collect();
         ui::combo_fill(self.c.device, &devices, &self.settings.device);
+        self.load_portable_ui();
+        ui::set_checked(self.c.startup, install::startup_enabled());
+        let label = self.settings.shortcut.clone();
+        self.choose_hotkey(&label);
+    }
+
+    fn load_portable_ui(&self) {
         self.load_speech_ui();
         let eds: Vec<String> = EDITORS.iter().map(|e| e.1.to_string()).collect();
         let cur = EDITORS.iter().find(|e| e.0 == self.settings.editor).map(|e| e.1).unwrap_or(EDITORS[0].1);
         ui::combo_fill(self.c.editor, &eds, cur);
         ui::set_checked(self.c.bar, self.settings.bar);
-        ui::set_checked(self.c.startup, install::startup_enabled());
         ui::set_checked(self.c.updates, self.settings.check_updates);
-        ui::set_checked(self.c.sync_groq, self.settings.sync_groq);
         let dict: Vec<String> = self.settings.dictionary.iter().map(|(k, v)| format!("{k} = {v}")).collect();
         ui::set_text(self.c.dict, &dict.join("\r\n"));
-        ui::set_text(self.c.relay, &self.settings.relay);
-        let label = self.settings.shortcut.clone();
-        self.choose_hotkey(&label);
     }
 
     fn load_speech_ui(&self) {
@@ -358,6 +368,7 @@ impl App {
         self.settings.bar = ui::checked(self.c.bar);
         self.settings.check_updates = ui::checked(self.c.updates);
         self.settings.save();
+        self.sync_now(true);
         self.refresh();
     }
 
@@ -525,8 +536,10 @@ impl App {
         if let Some(t) = self.take.take() {
             if !t.shared.discard.load(Ordering::Relaxed) {
                 if let Some(d) = t.draft {
+                    let inserted = issue.is_none();
                     let issue = [issue.unwrap_or_default(), d.note.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-                    self.history.insert(0, Entry { draft: d, time: now_label(), issue });
+                    let (time, stamp) = now_label();
+                    self.history.insert(0, Entry { draft: d, time, stamp, inserted, issue });
                     self.history.truncate(40);
                 }
             }
@@ -601,18 +614,26 @@ impl App {
                 }
                 self.refresh();
             }
-            Event::Sync(r) => {
-                self.sync_busy = false;
-                if let Some(s) = r.state { store::save_sync(s.as_deref()); self.sync = s; }
-                if let Some(d) = r.devices { self.sync_devices = d; }
-                if let Some(c) = r.code { ui::set_text(self.c.code, &c); }
-                for ch in r.changes {
-                    // Received keys never switch the editor to the cloud.
-                    if ch.name == "groq" && self.settings.sync_groq {
-                        match ch.value { Some(v) => { store::write_secret("groq", &v); } None => store::delete_secret("groq") }
+            Event::Login(r) => {
+                self.login = None;
+                match r {
+                    Ok(account) => {
+                        self.account = Some(account);
+                        self.sync_status = String::new();
                     }
+                    Err(e) => self.sync_status = e.to_string(),
                 }
-                self.sync_status = r.status;
+                self.refresh();
+            }
+            Event::Sync(r) => {
+                match r {
+                    Ok(update) if update.alternative.is_some() => {
+                        self.sync_status = format!("Conflicting changes to {}. Choose which version to use. Other changes will be merged.", update.conflicts);
+                        self.conflict = Some(update);
+                    }
+                    Ok(update) => self.apply_sync(update, false),
+                    Err(e) => { self.sync_input = None; self.sync_status = e.to_string(); }
+                }
                 self.refresh();
             }
         }
@@ -663,53 +684,145 @@ impl App {
 
     // Sync
 
-    fn sync_op(&mut self, op: &str) {
-        if self.sync_busy { return; }
-        let relay = ui::get_text(self.c.relay).trim().to_string();
-        if relay != self.settings.relay { self.settings.relay = relay.clone(); self.settings.save(); }
-        let invite = ui::get_text(self.c.invite_in).trim().to_string();
-        let selected = ui::list_index(self.c.devices).and_then(|i| self.sync_devices.get(i)).map(|d| d.id.clone());
-        let state = self.sync.clone();
-        let groq = if self.settings.sync_groq { store::read_secret("groq") } else { None };
-        let sync_groq = self.settings.sync_groq;
-        let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".into());
-        let op = op.to_string();
-        let tx = self.tx.clone();
-        self.sync_busy = true;
-        self.sync_status = "Working…".into();
+    fn clear_passphrase(&self) {
+        ui::set_text(self.c.pass, "");
+        ui::set_text(self.c.confirm, "");
+    }
+
+    fn sign_in(&mut self) {
+        if self.login.is_some() || self.sync.is_some() || self.account.is_some() { return; }
+        let login = match GoogleLogin::new(store::config_dir().to_string_lossy().into_owned()) {
+            Ok(login) => login,
+            Err(e) => { self.sync_status = e.to_string(); self.refresh(); return; }
+        };
+        let result = unsafe { ShellExecuteW(self.main, wide("open").as_ptr(), wide(&login.url()).as_ptr(), null(), null(), SW_SHOWNORMAL) };
+        if result as isize <= 32 {
+            self.sync_status = "Could not open your browser.".into();
+        } else {
+            self.login = Some(login.clone());
+            self.sync_status = "Finish signing in with Google in your browser.".into();
+            let tx = self.tx.clone();
+            std::thread::spawn(move || post(&tx, Event::Login(login.finish())));
+        }
         self.refresh();
-        std::thread::spawn(move || {
-            let r = (|| -> Result<SyncResult, diktant_core::CoreError> {
-                let mut out = SyncResult::default();
-                let mut st = match (op.as_str(), &state) {
-                    ("create", _) => { if relay.is_empty() { return Err(diktant_core::CoreError::Failed { reason: "Enter a relay address".into() }); } SyncState::create(&relay, &name)? }
-                    ("join", _) => SyncState::join(&invite, &name)?,
-                    (_, Some(s)) => SyncState::from_json(s)?,
-                    _ => return Ok(out),
-                };
-                match op.as_str() {
-                    "invite" => out.code = Some(st.invite()?),
-                    "approve" => if let Some(id) = &selected { st.approve(id)?; },
-                    "revoke" => if let Some(id) = &selected { st.revoke(id)?; },
-                    "leave" => { let _ = st.leave(); out.state = Some(None); out.devices = Some(vec![]); out.status = "Left sync. Keys stay on this PC.".into(); return Ok(out); }
-                    "push-groq" => { if st.paired() { let _ = st.pull()?; st.push("groq", groq.as_deref())?; } }
-                    _ => {}
-                }
-                if st.paired() {
-                    out.changes = st.pull()?;
-                    if sync_groq && groq.is_some() && op != "push-groq" && !out.changes.iter().any(|c| c.name == "groq") && op == "create" {
-                        st.push("groq", groq.as_deref())?;
-                    }
-                }
-                out.devices = st.devices().ok();
-                out.status = if st.paired() { format!("Paired as {} · {} device(s)", st.name, out.devices.as_ref().map_or(0, |d| d.iter().filter(|d| d.approved).count())) }
-                    else { "Waiting for approval on a paired device. Then press Sync now.".into() };
-                out.state = Some(Some(st.to_json()));
-                Ok(out)
-            })();
-            let r = r.unwrap_or_else(|e| SyncResult { status: e.to_string(), ..Default::default() });
-            post(&tx, Event::Sync(r));
-        });
+    }
+
+    fn sign_out(&mut self) {
+        if self.sync_input.is_some() && self.conflict.is_none() { return; }
+        self.clear_passphrase();
+        if let Some(login) = &self.login {
+            login.cancel();
+            self.sync_status = "Cancelling sign-in…".into();
+        } else if self.sync.is_some() && !store::save_sync(None) {
+            self.sync_status = "Could not remove the Google session from this PC.".into();
+        } else {
+            self.account = None;
+            self.sync = None;
+            self.conflict = None;
+            self.sync_input = None;
+            self.sync_status = "Signed out. Local settings and the encrypted Drive copy are kept.".into();
+        }
+        self.refresh();
+    }
+
+    fn automatic_sync(&self) -> bool {
+        self.sync.clone().is_some_and(google_automatic)
+    }
+
+    fn sync_now(&mut self, automatic: bool) {
+        if self.sync_input.is_some() || (automatic && !self.automatic_sync()) { return; }
+        if self.sync.is_none() && self.account.is_none() { return; }
+        let local = match self.settings.sync_data() {
+            Ok(data) => data,
+            Err(e) => { self.sync_status = e.into(); self.refresh(); return; }
+        };
+        let tx = self.tx.clone();
+        self.sync_input = Some(local.clone());
+        if let Some(account) = self.account.clone() {
+            let pass = ui::get_text(self.c.pass);
+            let confirm = ui::get_text(self.c.confirm);
+            self.clear_passphrase();
+            std::thread::spawn(move || post(&tx, Event::Sync(account.unlock(pass, confirm, local))));
+        } else if let Some(state) = self.sync.clone() {
+            std::thread::spawn(move || post(&tx, Event::Sync(google_sync(state, local))));
+        }
+        self.sync_status = "Syncing with Google Drive…".into();
+        self.refresh();
+    }
+
+    fn apply_sync(&mut self, update: GoogleUpdate, keep: bool) {
+        let Some(before) = self.sync_input.take() else { return };
+        let resolving = update.alternative.is_some();
+        let data = if keep { update.alternative.unwrap_or(update.data) } else { update.data };
+        if self.settings.sync_data().is_ok_and(|now| now != before) {
+            // A save happened during the request. Never overwrite it with an older response.
+            if self.account.as_ref().is_some_and(|a| !a.existing()) && store::save_sync(Some(&update.state)) {
+                self.sync = Some(update.state);
+                self.account = None;
+            }
+            self.sync_status = "Local settings changed. Sync again.".into();
+            self.sync_now(true);
+            return;
+        }
+        if before != data || self.sync.as_ref() != Some(&update.state) {
+            if let Err(e) = self.settings.apply_sync(&before, &data, &update.state) {
+                self.sync_status = e.into();
+                return;
+            }
+        }
+        self.account = None;
+        self.sync = Some(update.state);
+        if before != data {
+            // Keep unsaved text in the settings form while refreshing saved preferences.
+            let dict = ui::get_text(self.c.dict);
+            let mut entries: Vec<_> = before.dictionary.iter().collect();
+            entries.sort_by_key(|(k, _)| *k);
+            let old_dict = entries.into_iter().map(|(k, v)| format!("{k} = {v}")).collect::<Vec<_>>().join("\r\n");
+            let resource = ui::get_text(self.c.resource);
+            let old_resource = before.azure.as_ref().map(|a| a.resource.as_str()).unwrap_or_default();
+            let key = ui::get_text(self.c.azure_key);
+            self.load_portable_ui();
+            if dict != old_dict { ui::set_text(self.c.dict, &dict); }
+            if resource != old_resource || !key.is_empty() {
+                ui::set_text(self.c.resource, &resource);
+                ui::set_text(self.c.azure_key, &key);
+            }
+        }
+        self.sync_status = "Settings synced. Changes sync automatically.".into();
+        if resolving { self.sync_now(true); }
+    }
+
+    fn refresh_sync(&self) {
+        if self.tab != 2 { return; }
+        let c = &self.c;
+        let signed_in = self.sync.is_some();
+        let pending = self.account.is_some();
+        let creating = self.account.as_ref().is_some_and(|a| !a.existing());
+        let waiting = self.login.is_some();
+        let conflict = self.conflict.is_some();
+        let idle = self.sync_input.is_none();
+        let email = self.account.as_ref().map(|a| a.email()).or_else(|| self.sync.clone().and_then(|s| google_email(s).ok()));
+        ui::set_text(c.account, email.as_deref().unwrap_or("Signed out"));
+        ui::set_text(c.leave, if waiting || pending { "Cancel" } else { "Sign out" });
+        ui::set_text(c.pass_help, if creating {
+            "Create a separate sync passphrase of at least 12 characters. Keep it safe. You’ll need it on your other computers and Diktant can’t recover it."
+        } else { "Enter the sync passphrase you created on your first computer to unlock your encrypted settings." });
+        ui::set_text(c.unlock, if creating { "Create and sync" } else { "Unlock and sync" });
+        let needs_consent = signed_in && !self.automatic_sync();
+        ui::set_text(c.sync_now, if needs_consent { "Start sync" } else { "Sync now" });
+        ui::set_text(c.sync_status, if needs_consent && self.sync_status.is_empty() {
+            "Sync is paused. Select Start sync to include your saved keys, dictionary and preferences on this PC."
+        } else { &self.sync_status });
+        let y = if pending && !conflict { 464 } else { 252 };
+        unsafe { SetWindowPos(c.sync_status, null_mut(), self.ui.s(16), self.ui.s(y), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
+        ui::show(c.sign_in, !pending && !signed_in && !waiting);
+        ui::show(c.leave, pending || signed_in || waiting);
+        ui::show(c.sync_now, signed_in);
+        for h in [c.pass_help, c.pass, c.unlock] { ui::show(h, pending && !conflict); }
+        for h in [c.confirm_label, c.confirm] { ui::show(h, creating && !conflict); }
+        for h in [c.use_drive, c.keep] { ui::show(h, conflict); }
+        ui::enable(c.leave, idle || conflict);
+        for h in [c.pass, c.confirm, c.unlock, c.sync_now] { ui::enable(h, idle); }
     }
 
     // Hotkeys
@@ -880,22 +993,14 @@ impl App {
             "Using GigaAM. Enter an Azure resource name or project URL and key to send audio to Microsoft after Stop. Charges may apply."
         });
         let key_state = match store::groq_key() {
+            _ if self.conflict.is_some() => "Open Sync to review changes from Google Drive.",
+            _ if self.sync_input.is_some() => "Syncing with Google Drive…",
             Some((_, true)) => "A saved key is stored in Windows Credential Manager.",
             Some((_, false)) => "Using GROQ_API_KEY from the environment (never synced).",
             None => "No Groq key. Groq editing keeps the raw draft.",
         };
         ui::set_text(self.c.key_state, key_state);
-        let paired = self.sync.as_deref().and_then(|s| SyncState::from_json(s).ok());
-        let status = if !self.sync_status.is_empty() { self.sync_status.clone() } else if paired.is_some() { "Sync is set up. Press Sync now.".into() } else { "Not syncing. Keys stay on this PC.".into() };
-        ui::set_text(self.c.sync_status, &status);
-        let has = paired.is_some();
-        for (h, on) in [(self.c.create, !has), (self.c.join, !has), (self.c.invite_in, !has), (self.c.invite, has), (self.c.approve, has), (self.c.revoke, has), (self.c.sync_now, has), (self.c.leave, has)] {
-            ui::enable(h, on && !self.sync_busy);
-        }
-        let devs: Vec<String> = self.sync_devices.iter().map(|d| format!("{}{}{}", d.name,
-            if d.current { " (this PC)" } else { "" },
-            if d.approved { "" } else if d.verified { " · waiting for approval" } else { " · unverified invitation" })).collect();
-        ui::list_fill(self.c.devices, &devs);
+        self.refresh_sync();
         self.place_bar();
     }
 
@@ -952,6 +1057,7 @@ impl App {
                         self.settings.azure_resource = resource;
                         self.settings.save();
                         self.load_speech_ui();
+                        self.sync_now(true);
                         self.refresh();
                     }
                 } else {
@@ -959,10 +1065,11 @@ impl App {
                 }
             }
             (B_AZURE_DEL, _) => {
-                store::delete_secret("azure");
+                if !store::delete_secret("azure") { ui::set_text(self.c.azure_state, "Could not remove the Azure key."); return None; }
                 self.settings.use_azure = false;
                 self.settings.azure_resource.clear();
                 self.settings.save();
+                self.sync_now(true);
                 self.load_speech_ui();
                 self.refresh();
             }
@@ -972,11 +1079,14 @@ impl App {
                 let k = ui::get_text(self.c.key).trim().to_string();
                 if !k.is_empty() && store::write_secret("groq", &k) {
                     ui::set_text(self.c.key, "");
-                    if self.settings.sync_groq && self.sync.is_some() { self.sync_op("push-groq"); }
+                    self.sync_now(true);
                 }
                 self.refresh();
             }
-            (B_KEY_DEL, _) => { store::delete_secret("groq"); if self.settings.sync_groq && self.sync.is_some() { self.sync_op("push-groq"); } self.refresh(); }
+            (B_KEY_DEL, _) => {
+                if store::delete_secret("groq") { self.sync_now(true); }
+                self.refresh();
+            }
             (B_CHECK, _) => { self.check_updates(true); self.select_tab(0); }
             (B_DICT, _) => {
                 let mut d = std::collections::BTreeMap::new();
@@ -985,19 +1095,15 @@ impl App {
                 }
                 self.settings.dictionary = d;
                 self.settings.save();
+                self.sync_now(true);
                 self.notice("Dictionary saved");
             }
-            (B_CREATE, _) => self.sync_op("create"),
-            (B_JOIN, _) => self.sync_op("join"),
-            (B_INVITE, _) => self.sync_op("invite"),
-            (B_APPROVE, _) => self.sync_op("approve"),
-            (B_REVOKE, _) => self.sync_op("revoke"),
-            (B_SYNC, _) => self.sync_op("refresh"),
-            (B_LEAVE, _) => self.sync_op("leave"),
-            (X_SYNC_GROQ, _) => {
-                self.settings.sync_groq = ui::checked(self.c.sync_groq);
-                self.settings.save();
-                if self.settings.sync_groq && self.sync.is_some() && store::read_secret("groq").is_some() { self.sync_op("push-groq"); }
+            (B_GOOGLE, _) => self.sign_in(),
+            (B_SYNC, _) | (B_UNLOCK, _) => self.sync_now(false),
+            (B_LEAVE, _) => self.sign_out(),
+            (B_USE_DRIVE, _) | (B_KEEP, _) => {
+                if let Some(update) = self.conflict.take() { self.apply_sync(update, id == B_KEEP); }
+                self.refresh();
             }
             _ => {}
         }
@@ -1008,7 +1114,7 @@ impl App {
         match cmd {
             M_OPEN => self.reveal(0),
             M_SETTINGS => self.reveal(1),
-            M_BAR => { self.settings.bar = !self.settings.bar; ui::set_checked(self.c.bar, self.settings.bar); self.settings.save(); self.refresh(); }
+            M_BAR => { self.settings.bar = !self.settings.bar; ui::set_checked(self.c.bar, self.settings.bar); self.settings.save(); self.sync_now(true); self.refresh(); }
             M_UPDATES => { self.check_updates(true); self.reveal(0); }
             M_QUIT => return Some(After::Exit),
             _ => {}
@@ -1032,6 +1138,38 @@ impl App {
         if let Some(c) = &self.model_cancel { c.store(true, Ordering::Relaxed); }
         self.tray(NIM_DELETE);
         unsafe { DestroyWindow(self.bar); }
+    }
+
+    /// Replies to a local query with JSON. History stays in memory and is read only on request.
+    fn answer(&self, from: HWND, lp: LPARAM) -> LRESULT {
+        use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
+        let cds = unsafe { &*(lp as *const COPYDATASTRUCT) };
+        let reply = match cds.dwData {
+            IPC_STATUS => serde_json::json!({
+                "ready": self.stage == Stage::Idle && self.take.is_none() && !self.clipboard.busy(),
+                "stage": format!("{:?}", self.stage),
+                "recognition": if self.settings.azure().is_some() { "Azure MAI 2.5 Clean" } else { "GigaAM" },
+                "version": diktant_core::VERSION,
+            }),
+            IPC_HISTORY if cds.cbData == 4 && !cds.lpData.is_null() => {
+                let limit = unsafe { (cds.lpData as *const u32).read_unaligned() }.clamp(1, 40) as usize;
+                serde_json::Value::Array(self.history.iter().take(limit).map(|e| serde_json::json!({
+                    "time": e.stamp,
+                    "seconds": (e.draft.seconds * 100.0).round() / 100.0,
+                    "recognition": e.draft.recognition,
+                    "original": e.draft.original,
+                    "text": e.draft.text,
+                    "inserted": e.inserted,
+                    "issue": e.issue,
+                })).collect())
+            }
+            _ => return 0,
+        };
+        let data = reply.to_string();
+        let out = COPYDATASTRUCT { dwData: IPC_REPLY, cbData: data.len() as u32, lpData: data.as_ptr() as *mut _ };
+        let mut result = 0;
+        unsafe { SendMessageTimeoutW(from, WM_COPYDATA, self.main as WPARAM, &out as *const _ as LPARAM, SMTO_ABORTIFHUNG, 2000, &mut result); }
+        1
     }
 
     fn on_main(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) -> Result<Option<LRESULT>, After> {
@@ -1060,6 +1198,7 @@ impl App {
                         if self.stage == Stage::Recording && self.tick % 10 == 0 { ui::set_text(self.c.status, &self.status_text()); }
                         self.place_bar();
                     }
+                    T_SYNC => if !self.active() { self.sync_now(true); },
                     T_UPDATES => if self.settings.check_updates { self.check_updates(false); },
                     T_HOVER => {
                         // 150 ms reveal, eased in the painter.
@@ -1082,8 +1221,9 @@ impl App {
             }
             WM_REVEAL => { self.reveal(0); Ok(Some(0)) }
             WM_EXIT => Err(After::Exit),
+            WM_COPYDATA => Ok(Some(self.answer(wp as HWND, lp))),
             WM_COMMAND => match self.command((wp & 0xffff) as u16, ((wp >> 16) & 0xffff) as u32) { Some(a) => Err(a), None => Ok(Some(0)) },
-            WM_CLOSE => { unsafe { ShowWindow(self.main, SW_HIDE); } Ok(Some(0)) }
+            WM_CLOSE => { self.clear_passphrase(); unsafe { ShowWindow(self.main, SW_HIDE); } Ok(Some(0)) }
             WM_QUERYENDSESSION => Ok(Some(1)),
             WM_ENDSESSION => { if wp != 0 { self.shutdown(); } Ok(Some(0)) }
             _ => Ok(None),
@@ -1230,6 +1370,7 @@ fn record(model: Arc<GigaAm>, take: &Shared, device: u32, azure: Option<Azure>, 
     let mut source = Source::open(device)?;
     post(tx, Event::Opened);
     let mut session = Session::new(model, None);
+    let azure_used = azure.is_some();
     if let Some(azure) = azure { session.use_azure(azure); }
     let mut pending: Vec<i16> = Vec::with_capacity(FRAME * 8);
     let feed = |session: &mut Session, pcm: Vec<i16>, pending: &mut Vec<i16>| {
@@ -1258,10 +1399,11 @@ fn record(model: Arc<GigaAm>, take: &Shared, device: u32, azure: Option<Azure>, 
     if take.discard.load(Ordering::Relaxed) { return Ok(None); }
     let deadline = (editor == Editor::Groq).then(|| stopped + Duration::from_millis(editing::GROQ_BUDGET_MS));
     let edited = editing::edit(&t.text, editor, key.as_deref(), deadline);
+    let recognition = if azure_used && t.recognition_issue.is_empty() { "Azure MAI 2.5 Clean" } else { "GigaAM" };
     let mut note = t.recognition_issue;
     if !edited.issue.is_empty() {
         if !note.is_empty() { note.push_str(" · "); }
         note.push_str(&format!("Kept draft · {}", edited.issue));
     }
-    Ok(Some(Draft { text: editing::substitute(&edited.text, &dictionary), original: t.text, seconds: t.seconds, note }))
+    Ok(Some(Draft { text: editing::substitute(&edited.text, &dictionary), original: t.text, seconds: t.seconds, note, recognition }))
 }

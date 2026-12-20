@@ -1,4 +1,0 @@
--r requirements.txt
-PySide6-Essentials==6.11.3
-comtypes==1.5.0
-pywin32==312

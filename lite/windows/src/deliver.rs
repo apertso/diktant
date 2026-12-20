@@ -1,4 +1,4 @@
-//! Guarded one-shot insertion into the original editor, ported from desktop/windows.py.
+//! Guarded one-shot insertion into the original editor.
 //! Only window handles, caret position and UI Automation identity are read,
 //! never titles or editor contents.
 use std::mem::{size_of, zeroed};
@@ -214,6 +214,9 @@ impl Clipboard {
     }
 
     /// Returns false when the clipboard was busy and restore should be retried.
+    /// The user's clipboard is still waiting to be restored after a paste.
+    pub fn busy(&self) -> bool { self.pending.is_some() }
+
     pub fn restore(&mut self) -> bool {
         let Some((sequence, backup)) = self.pending.take() else { return true };
         unsafe {

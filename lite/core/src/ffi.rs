@@ -1,6 +1,6 @@
 //! UniFFI surface for the Swift and Kotlin hosts. The Windows host uses the
 //! Rust modules directly.
-use crate::{asr::GigaAm, editing, fail, models, session, sync, update, CoreError};
+use crate::{asr::GigaAm, editing, fail, models, session, update, CoreError};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -181,47 +181,4 @@ pub fn check_for_update(platform: String) -> Result<Option<UpdateInfo>, CoreErro
 pub fn download_update(info: UpdateInfo, dest: String, listener: Arc<dyn ProgressListener>, cancel: Arc<CancelToken>) -> Result<(), CoreError> {
     let u = update::Update { version: info.version, build: info.build, notes: info.notes, url: info.url, size: info.size, sha256: info.sha256 };
     update::download(&u, Path::new(&dest), |d, t| listener.on_progress(d, t), &cancel.0)
-}
-
-// Key sync
-
-#[derive(uniffi::Record)]
-pub struct SyncDevice { pub id: String, pub name: String, pub approved: bool, pub verified: bool, pub current: bool }
-
-#[derive(uniffi::Record)]
-pub struct SyncChange { pub name: String, pub value: Option<String> }
-
-/// Holds sync state. Persist state() in protected storage after every call.
-#[derive(uniffi::Object)]
-pub struct SyncClient { state: Mutex<sync::State> }
-
-#[uniffi::export]
-impl SyncClient {
-    #[uniffi::constructor]
-    pub fn restore(state: String) -> Result<Arc<Self>, CoreError> { Ok(Arc::new(SyncClient { state: Mutex::new(sync::State::from_json(&state)?) })) }
-
-    #[uniffi::constructor]
-    pub fn create(relay: String, device_name: String) -> Result<Arc<Self>, CoreError> {
-        Ok(Arc::new(SyncClient { state: Mutex::new(sync::State::create(&relay, &device_name)?) }))
-    }
-
-    #[uniffi::constructor]
-    pub fn join(invitation: String, device_name: String) -> Result<Arc<Self>, CoreError> {
-        Ok(Arc::new(SyncClient { state: Mutex::new(sync::State::join(&invitation, &device_name)?) }))
-    }
-
-    pub fn state(&self) -> String { self.state.lock().unwrap().to_json() }
-    pub fn paired(&self) -> bool { self.state.lock().unwrap().paired() }
-    pub fn invite(&self) -> Result<String, CoreError> { self.state.lock().unwrap().invite() }
-    pub fn devices(&self) -> Result<Vec<SyncDevice>, CoreError> {
-        Ok(self.state.lock().unwrap().devices()?.into_iter().map(|d| SyncDevice { id: d.id, name: d.name, approved: d.approved, verified: d.verified, current: d.current }).collect())
-    }
-    pub fn approve(&self, id: String) -> Result<(), CoreError> { self.state.lock().unwrap().approve(&id) }
-    pub fn pull(&self) -> Result<Vec<SyncChange>, CoreError> {
-        Ok(self.state.lock().unwrap().pull()?.into_iter().map(|c| SyncChange { name: c.name, value: c.value }).collect())
-    }
-    pub fn push(&self, name: String, value: Option<String>) -> Result<(), CoreError> { self.state.lock().unwrap().push(&name, value.as_deref()) }
-    pub fn rotate(&self) -> Result<(), CoreError> { self.state.lock().unwrap().rotate() }
-    pub fn revoke(&self, id: String) -> Result<(), CoreError> { self.state.lock().unwrap().revoke(&id) }
-    pub fn leave(&self) -> Result<(), CoreError> { self.state.lock().unwrap().leave() }
 }

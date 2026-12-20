@@ -9,7 +9,6 @@ from time import perf_counter
 import unittest
 from unittest.mock import patch
 
-import diktant
 import gemini
 from smart import polish_message, polish_note, polish_with_gemini
 
@@ -48,20 +47,6 @@ class GeminiTests(unittest.TestCase):
         self.assertNotIn(b"test-stored-key", body)
         self.conn.close.assert_called_once()
         self.local.assert_not_called()
-
-    def test_terminal_sends_only_cleaned_draft_in_gemini_mode(self):
-        self.reply("Could you review the report?")
-        with redirect_stdout(StringIO()) as out:
-            diktant.show_polished("Um, can you review the report?", None)
-            self.saved.assert_not_called()
-            self.connect.assert_not_called()
-            diktant.show_polished("Um, can you review the report?", "gemini")
-        self.conn.request.assert_called_once()
-        _, _, body, headers = self.conn.request.call_args.args
-        self.assertEqual(headers["x-goog-api-key"], "test-env-key")
-        self.assertEqual(json.loads(body)["contents"][0]["parts"], [{"text": "Can you review the report?"}])
-        self.assertIn("Could you review the report?", out.getvalue())
-        self.assertNotIn("test-env-key", out.getvalue())
 
     def test_missing_key_and_offline_editor(self):
         os.environ["GEMINI_API_KEY"] = " "

@@ -7,7 +7,6 @@ from time import perf_counter
 import unittest
 from unittest.mock import Mock, patch
 
-import diktant
 from editing import changed_number, clean, numbers_changed, polish, review_notes, split_instruction
 from smart import SmartEditor, needs_edit, polish_message, safe_edit
 from speech import FRAME_BYTES, LIMIT, SAMPLES, Session
@@ -213,17 +212,6 @@ class EditingTests(unittest.TestCase):
         self.assertIn("Russian text disappeared", review_notes("Нет. It works.", "It works."))
 
     @patch("editing.HTTPConnection")
-    def test_instruction_separate_from_draft(self, connect):
-        response = connect.return_value.getresponse.return_value
-        response.status = 200
-        response.read.return_value = b'{"message":{"content":"Hello!"}}'
-        with redirect_stdout(io.StringIO()):
-            diktant.compare("Hi! Instruction: make it formal.", 0, "lfm3", instruction=True)
-        body = json.loads(connect.return_value.request.call_args.args[2])
-        self.assertEqual(body["model"], "qwen3:1.7b")
-        self.assertEqual(body["messages"][-1]["content"], "make it formal.\n\nHi!")
-
-    @patch("editing.HTTPConnection")
     def test_background_stream(self, connect):
         response = connect.return_value.getresponse.return_value
         response.status = 200
@@ -262,14 +250,6 @@ class EditingTests(unittest.TestCase):
         self.assertTrue(any("review" in n for n in notes))
         notes = review_notes("Список. Во-первых, раз. Во-вторых, два.", "Список.\n1. Раз.\n2. Два.")
         self.assertNotIn("numbers changed", notes)
-
-    @patch("diktant.polish", return_value="Проверь сумму 17 700 рублей.")
-    def test_withhold_numeric_change(self, _):
-        output = io.StringIO()
-        with redirect_stdout(output):
-            diktant.compare("Проверь сумму 15 700 рублей.", 0.1, "lfm3")
-        self.assertIn("withheld", output.getvalue())
-        self.assertNotIn("17 700", output.getvalue())
 
     @patch("editing.HTTPConnection")
     def test_local_rewrite_only(self, connect):
@@ -735,16 +715,6 @@ class CaptureTests(unittest.TestCase):
         # Only the last segment may have been padded up to one second.
         self.assertGreaterEqual(sum(lengths), SAMPLES * LIMIT)
         self.assertLess(sum(lengths), SAMPLES * LIMIT + 16000)
-
-    @unittest.skipUnless(sys.platform == "win32", "Windows console keys")
-    @patch("diktant.sd.RawInputStream")
-    def test_microphone_stop_and_discard(self, stream):
-        stream.return_value.__enter__.return_value.read.return_value = (bytes(FRAME_BYTES), False)
-        with patch("msvcrt.kbhit", return_value=True), patch("msvcrt.getwch", side_effect=["\r", "\x1b"]):
-            with closing(Session(Mock())) as session, redirect_stdout(io.StringIO()):
-                self.assertIsNotNone(diktant.microphone(session, None))
-                self.assertIsNone(diktant.microphone(session, None))
-        self.assertEqual(stream.return_value.__exit__.call_count, 2)
 
 
 if __name__ == "__main__":

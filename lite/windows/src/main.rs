@@ -4,6 +4,7 @@
 //!   --tray                       start without opening the window
 //!   --portable                   run in place without installing
 //!   --status                     print readiness without reading transcripts
+//!   --history [N]                print the running app's latest N dictations as JSON (default 1, max 40)
 //!   --transcribe <file.wav>...   transcribe 16 kHz mono WAV files offline
 //!   --uninstall                  remove program files (settings, keys and models stay)
 #[cfg(windows)]
@@ -14,6 +15,8 @@ mod audio;
 mod deliver;
 #[cfg(windows)]
 mod install;
+#[cfg(windows)]
+mod query;
 #[cfg(windows)]
 mod store;
 #[cfg(windows)]
@@ -31,7 +34,7 @@ fn main() {
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |a: &str| args.iter().any(|x| x == a);
-    if has("--status") || has("--transcribe") {
+    if has("--status") || has("--transcribe") || has("--history") {
         unsafe { windows_sys::Win32::System::Console::AttachConsole(u32::MAX); }
         std::process::exit(cli(&args));
     }
@@ -66,6 +69,15 @@ fn main() {
 
 #[cfg(windows)]
 fn cli(args: &[String]) -> i32 {
+    if let Some(i) = args.iter().position(|a| a == "--history") {
+        let limit = match args.get(i + 1) { None => 1, Some(n) => match n.parse::<u32>() { Ok(n @ 1..=40) => n, _ => {
+            eprintln!("--history expects a count from 1 to 40"); return 2;
+        } } };
+        return match query::ask(app::IPC_HISTORY, &limit.to_le_bytes()) {
+            Ok(v) => { println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default()); 0 }
+            Err(e) => { eprintln!("{e}"); 1 }
+        };
+    }
     let dir = store::model_dir();
     let state = diktant_core::models::status(&dir);
     if args.iter().any(|a| a == "--status") {
@@ -76,7 +88,15 @@ fn cli(args: &[String]) -> i32 {
         println!("Recognition: {}", if s.azure().is_some() { "Azure MAI 2.5 Clean" }
             else if s.use_azure { "GigaAM (Azure not configured)" } else { "GigaAM" });
         println!("Editing: {} · Groq key: {}", s.editor, match store::groq_key() { Some((_, true)) => "saved", Some((_, false)) => "environment", None => "none" });
-        println!("Key sync: {}", if store::load_sync().is_some() { "set up" } else { "off" });
+        println!("Settings sync: {}", match store::load_sync() {
+            None => "off",
+            Some(state) => if diktant_core::google_sync::google_automatic(state) { "automatic" } else { "waiting for confirmation" },
+        });
+        match query::ask(app::IPC_STATUS, &[]) {
+            Ok(v) if v["ready"] == true => println!("App: running, ready"),
+            Ok(v) => println!("App: running, busy ({})", v["stage"].as_str().unwrap_or("?")),
+            Err(e) => println!("App: {e}"),
+        }
         return if state == diktant_core::models::State::Ready { 0 } else { 1 };
     }
     let files: Vec<&String> = args.iter().skip_while(|a| *a != "--transcribe").skip(1).collect();

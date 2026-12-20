@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy policy · Diktant</title>
+  <meta name="description" content="How Diktant processes recordings and uses Google Drive for optional encrypted sync of desktop settings, dictionaries and saved keys.">
+  <meta name="theme-color" content="#f8f9f4">
+  <link rel="canonical" href="https://diktant.apertso.com/privacy">
+  <link rel="icon" type="image/svg+xml" href="/mark.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="wrap">
+    <a class="brand" href="/"><img src="/mark.svg" width="36" height="36" alt="">Diktant</a>
+    <nav aria-label="Main">
+      <a class="how" href="/#how">How it works</a>
+      <a href="/privacy" aria-current="page">Privacy</a>
+      <a class="repo" href="https://github.com/apertso/diktant">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+  <main id="main" class="wrap document">
+    <p class="eyebrow">Updated December 21, 2026</p>
+    <h1>Privacy policy</h1>
+    <p>Diktant is an open-source voice typing app. You can dictate without signing in. Your choice of transcription, editing and sync settings determines what leaves your device.</p>
+
+    <h2>Recording and typing</h2>
+    <p>Recording starts when you use a dictation control. Diktant uses the microphone to capture your voice and checks the active app or field to insert text at your cursor. On desktop it can use the clipboard to paste text. On Android the optional floating mic uses accessibility access to insert text in the focused field.</p>
+    <p>Recent dictations are held in memory. Quit the desktop app to clear its session history. Diktant keeps settings, dictionaries and saved keys locally until you remove them. You can also sync them between computers as described below. Text pasted into another app or saved in clipboard history may remain there under that app’s or your system’s settings.</p>
+
+    <h2>Transcription and editing</h2>
+    <ul>
+      <li><strong>Offline transcription.</strong> GigaAM processes audio on your device. Diktant downloads model files for offline use and fallback.</li>
+      <li><strong>Azure transcription.</strong> When you use Azure, Diktant sends recorded audio to your configured Microsoft service after you stop. Cancel before stopping to discard the recording.</li>
+      <li><strong>Optional editing.</strong> If you choose Groq, Diktant sends the transcript and editing instructions to Groq using your API key. Groq receives no audio. You can also use a local Ollama server on desktop or on-device editing on Android.</li>
+    </ul>
+    <p>Model downloads and update checks can contact Hugging Face and GitHub. These services receive ordinary connection information such as your IP address. Each provider handles requests under its own policies. See the privacy notices for <a href="https://privacy.microsoft.com/privacystatement">Microsoft</a>, <a href="https://groq.com/privacy-policy/">Groq</a>, <a href="https://huggingface.co/privacy">Hugging Face</a> and <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub</a>.</p>
+
+    <h2>Optional Google Drive sync</h2>
+    <p>On Windows and macOS, signing in with Google lets Diktant show your connected account’s email address. It requests the <code>drive.appdata</code> permission to find, read, create and update its sync file in a hidden, app-specific folder in your Google Drive. This permission gives Diktant no access to your personal Drive documents.</p>
+    <p>After you unlock sync, Diktant automatically syncs the following data between connected computers. If you previously synced only a Groq key, select <strong>Start sync</strong> to enable the expanded sync on that computer.</p>
+    <ul>
+      <li>Your saved Groq and Azure API keys and Azure resource name.</li>
+      <li>Your dictionary, speech recognition and editing modes, floating bar preference and automatic update check preference.</li>
+    </ul>
+    <p>Synced preferences can change which services process future dictations on a connected computer. For example, choosing Azure on one computer can enable Azure transcription on another. You can review these choices in Settings.</p>
+    <p>Diktant encrypts the data on your computer using a separate sync passphrase before sending it to Drive. Your passphrase, audio, dictation history, microphone selection, shortcuts, startup preferences and keys supplied through environment variables stay out of sync.</p>
+    <p>To stay signed in and detect conflicting changes, Diktant stores the account address, Google refresh token, sync file details, last encrypted copy and a key derived from your passphrase in protected local storage using Windows data protection or macOS Keychain. Sync communicates directly with Google.</p>
+    <p>Diktant uses Google account data only to show the connected account and run sync. It does not sell this data, share it with advertisers or use it for model training. Diktant’s use and transfer of information received from Google APIs follows the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including its Limited Use requirements.</p>
+
+    <h2>Removing your data</h2>
+    <ul>
+      <li><strong>Remove synced data.</strong> Remove saved keys or dictionary entries in Settings while sync is active and wait for sync to finish. Connected computers receive the changes when they next sync. Resolve conflicting changes if prompted. Signed-out devices keep their local copies.</li>
+      <li><strong>Stop syncing.</strong> Sign out on each computer to remove its local Google session and stop automatic sync. Local preferences, dictionaries, saved keys and the encrypted Drive file remain until you remove them separately.</li>
+      <li><strong>Remove the Drive file and access.</strong> In Google Drive settings, open Manage apps and use the option to delete Diktant’s hidden app data if available. You can also revoke Diktant’s access in <a href="https://myaccount.google.com/connections">Google Account connections</a>. Revoking access alone can leave stored data in Drive.</li>
+    </ul>
+
+    <h2>This website</h2>
+    <p>The preview uses sample text and never turns on your microphone. This site uses no analytics or tracking cookies. The web server logs requests for operation and troubleshooting, including the IP address, time, requested path and browser information. It rotates logs weekly and keeps four access log archives and ten error log archives.</p>
+
+    <h2>Questions</h2>
+    <p>Contact the project through <a href="https://github.com/apertso/diktant/issues">GitHub Issues</a>. Issues are public. Keep personal information, recordings, transcripts, keys and passphrases out of your report.</p>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="/"><img src="/mark.svg" width="25" height="25" alt="">Diktant</a>
+    <nav aria-label="Footer">
+      <a href="/privacy">Privacy policy</a>
+      <a href="/terms">Terms of service</a>
+      <a href="https://github.com/apertso/diktant/issues">Support <span aria-hidden="true">↗</span></a>
+    </nav>
+  </footer>
+</body>
+</html>

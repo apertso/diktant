@@ -133,43 +133,19 @@ def benchmark(keys, samples, reuse=False):
 
 def prompt_for_keys(names):
     """Keep these keys in the benchmark process only."""
-    from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QFormLayout, QLabel, QLineEdit
-    from desktop.home import apply_style
+    from getpass import getpass
 
-    app = QApplication.instance() or QApplication([])
-    apply_style(app)
-    window = QDialog()
-    window.setWindowTitle("Diktant · Cloud benchmark")
-    window.setStyleSheet("QDialog {background: #fdfefd;}")
-    window.setMinimumWidth(440)
-    form = QFormLayout(window)
-    form.setSpacing(12)
-    form.addRow(QLabel("Only synthetic text will be sent. API charges may apply.\n"
-                       "Keys stay in memory for this run. Leave a field blank to skip it."))
-    fields = {}
-    for name in names:
-        field = QLineEdit()
-        field.setEchoMode(QLineEdit.Password)
-        field.setPlaceholderText("Paste API key")
-        form.addRow(name.title(), field)
-        fields[name] = field
-    buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-    run = buttons.button(QDialogButtonBox.Ok)
-    run.setText("Run benchmark")
-    run.setObjectName("primary")
-    buttons.accepted.connect(window.accept)
-    buttons.rejected.connect(window.reject)
-    form.addRow(buttons)
-    if window.exec() != QDialog.Accepted:
-        return {}
-    return {name: field.text().strip() for name, field in fields.items() if field.text().strip()}
+    print("Only synthetic text will be sent. API charges may apply.\n"
+          "Keys stay in memory for this run. Leave a field blank to skip it.")
+    keys = {name: getpass(f"{name.title()} API key: ").strip() for name in names}
+    return {name: key for name, key in keys.items() if key}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prepare", action="store_true", help="replay synthetic audio locally and exit")
     parser.add_argument("--provider", choices=PROVIDERS, help="test just one provider")
-    parser.add_argument("--prompt", action="store_true", help="enter temporary keys in a masked Windows dialog")
+    parser.add_argument("--prompt", action="store_true", help="enter temporary keys at a masked prompt")
     parser.add_argument("--reuse", action="store_true", help="keep HTTPS connections open between requests")
     args = parser.parse_args()
     if args.prepare:

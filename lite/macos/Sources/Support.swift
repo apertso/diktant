@@ -27,24 +27,37 @@ enum Keychain {
     static let service = "Diktant Lite"
 
     static func read(_ account: String) -> String? {
+        try? saved(account)
+    }
+
+    // A locked Keychain must never look like an explicit deletion during sync.
+    static func saved(_ account: String) throws -> String? {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                 kSecAttrAccount as String: account, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
         var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
-        return String(data: d, encoding: .utf8)
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let d = out as? Data, let value = String(data: d, encoding: .utf8), !value.isEmpty else {
+            throw Failure("Couldn’t read Keychain. Unlock it and try again.")
+        }
+        return value
     }
 
     @discardableResult static func write(_ account: String, _ value: String) -> Bool {
-        delete(account)
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                                kSecAttrAccount as String: account, kSecValueData as String: Data(value.utf8),
-                                kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                kSecAttrAccount as String: account]
+        let data = [kSecValueData as String: Data(value.utf8)]
+        let result = SecItemUpdate(q as CFDictionary, data as CFDictionary)
+        if result != errSecItemNotFound { return result == errSecSuccess }
+        q[kSecValueData as String] = Data(value.utf8)
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
     }
 
-    static func delete(_ account: String) {
+    @discardableResult static func delete(_ account: String) -> Bool {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
-        SecItemDelete(q as CFDictionary)
+        let result = SecItemDelete(q as CFDictionary)
+        return result == errSecSuccess || result == errSecItemNotFound
     }
 
     /// Saved credential first, then the environment (never synced).
@@ -65,7 +78,6 @@ struct Settings: Codable {
     var checkUpdates = true
     var dictionary: [String: String] = [:]
     var relay = ""
-    var syncGroq = false
     var skippedBuild: UInt32 = 0
 
     static let url = Paths.support.appendingPathComponent("settings.json")
@@ -75,9 +87,49 @@ struct Settings: Codable {
         return s
     }
 
-    func save() {
-        try? FileManager.default.createDirectory(at: Paths.support, withIntermediateDirectories: true)
-        if let d = try? JSONEncoder().encode(self) { try? d.write(to: Settings.url, options: .atomic) }
+    func save() { try? persist() }
+
+    private func persist() throws {
+        try FileManager.default.createDirectory(at: Paths.support, withIntermediateDirectories: true)
+        try JSONEncoder().encode(self).write(to: Settings.url, options: .atomic)
+    }
+
+    func syncData() throws -> SyncData {
+        let azure = try Keychain.saved("azure").map { AzureCredential(resource: azureResource ?? "", key: $0) }
+        if azure == nil && !(azureResource ?? "").isEmpty { throw Failure("Check the saved Azure resource and key.") }
+        return SyncData(groq: try Keychain.saved("groq"), azure: azure, useAzure: useAzure ?? true,
+                        editor: editor, bar: bar, checkUpdates: checkUpdates, dictionary: dictionary)
+    }
+
+    mutating func applySync(_ data: SyncData, before: SyncData, state: String) throws {
+        func store(_ name: String, _ key: String?) throws {
+            guard key.map({ Keychain.write(name, $0) }) ?? Keychain.delete(name) else {
+                throw Failure("Couldn’t save synced settings to Keychain.")
+            }
+        }
+        let old = self
+        let groq = data.groq != before.groq
+        let azure = data.azure != before.azure
+        do {
+            if groq { try store("groq", data.groq) }
+            if azure { try store("azure", data.azure?.key) }
+            if before != data {
+                azureResource = data.azure?.resource
+                useAzure = data.useAzure
+                editor = data.editor
+                bar = data.bar
+                checkUpdates = data.checkUpdates
+                dictionary = data.dictionary
+                try persist()
+            }
+            try store("google-sync", state)
+        } catch {
+            if groq { try? store("groq", before.groq) }
+            if azure { try? store("azure", before.azure?.key) }
+            self = old
+            if before != data { save() }
+            throw error
+        }
     }
 }
 

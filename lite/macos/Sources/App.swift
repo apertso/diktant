@@ -25,7 +25,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var bar: NSPanel?
     private var barLabel = NSTextField(labelWithString: "")
     private var window: NSWindow?
-    private var sync: SyncClient?
+    // The old relay's "sync" Keychain entry remains untouched.
+    private var sync = Keychain.read("google-sync")
+    private var login: GoogleLogin?
+    private var account: GoogleAccount?
+    private var syncing = false
+    private var syncNote = ""
+    private weak var syncStatus: NSTextField?
+    private weak var syncPrimary: NSButton?
+    private weak var syncExit: NSButton?
+    private var conflict: (SyncData, GoogleUpdate)?
+    private var refreshPortable: ((SyncData, SyncData) -> Void)?
+    private weak var groqField: NSSecureTextField?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         try? FileManager.default.createDirectory(at: Paths.models, withIntermediateDirectories: true)
@@ -34,8 +45,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         keys.released = { [weak self] in self?.hotKeyUp() }
         keys.cancel = { [weak self] in self?.cancel() }
         if !keys.choose(settings.shortcut) { message = "\(settings.shortcut) is in use · choose another shortcut" }
-        if let saved = Keychain.read("sync"), let c = try? SyncClient.restore(state: saved) { sync = c }
         loadModel()
+        syncNow()
+        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            guard let self, self.stage != .recording && self.stage != .processing else { return }
+            self.syncNow()
+        }
         if settings.checkUpdates { checkUpdate(manual: false) }
         Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
             if self?.settings.checkUpdates == true { self?.checkUpdate(manual: false) }
@@ -419,12 +434,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             me.settings.azureResource = name
             me.settings.save()
+            me.syncNow()
             resource.stringValue = name
             azureKey.stringValue = ""
             azureKey.placeholderString = "Saved in Keychain"
         }
         let remove = button("Remove") { me in
-            Keychain.delete("azure")
+            guard Keychain.delete("azure") else {
+                me.syncNote = "Couldn’t remove the Azure key from Keychain."
+                me.refreshSync()
+                return
+            }
             resource.stringValue = ""
             azureKey.stringValue = ""
             azureKey.placeholderString = "Azure API key"
@@ -443,13 +463,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let key = NSSecureTextField()
         key.placeholderString = Keychain.groq()?.saved == true ? "Saved in Keychain" : "Groq API key"
+        groqField = key
         key.target = self
         key.action = #selector(keyEntered(_:))
         key.widthAnchor.constraint(equalToConstant: 260).isActive = true
         stack.addArrangedSubview(row("Groq key", key))
 
-        stack.addArrangedSubview(check("Show floating bar while dictating", settings.bar, #selector(barChanged(_:))))
-        stack.addArrangedSubview(check("Check for updates automatically", settings.checkUpdates, #selector(updatesChanged(_:))))
+        let barCheck = check("Show floating bar while dictating", settings.bar, #selector(barChanged(_:)))
+        let updatesCheck = check("Check for updates automatically", settings.checkUpdates, #selector(updatesChanged(_:)))
+        stack.addArrangedSubview(barCheck)
+        stack.addArrangedSubview(updatesCheck)
 
         let dict = NSTextField()
         dict.placeholderString = "heard = written, one per line"
@@ -461,19 +484,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         dict.heightAnchor.constraint(equalToConstant: 70).isActive = true
         stack.addArrangedSubview(row("Dictionary", dict))
 
-        stack.addArrangedSubview(NSTextField(labelWithString: "Key sync (optional, end-to-end encrypted)"))
-        stack.addArrangedSubview(NSTextField(wrappingLabelWithString: syncSummary()))
-        let syncRow = NSStackView()
-        if sync?.paired() == true {
-            syncRow.addArrangedSubview(button("Invite device") { $0.syncInvite() })
-            syncRow.addArrangedSubview(button("Sync now") { $0.syncNow() })
-            syncRow.addArrangedSubview(button("Leave") { $0.syncLeave() })
-        } else {
-            syncRow.addArrangedSubview(button("Create group") { $0.syncCreate() })
-            syncRow.addArrangedSubview(button("Join with invitation…") { $0.syncJoin() })
+        let explanation = NSTextField(wrappingLabelWithString: "Google Drive automatically syncs your saved Groq and Azure keys, Azure resource, dictionary and preferences with end-to-end encryption. History stays on this Mac.")
+        explanation.widthAnchor.constraint(equalToConstant: 452).isActive = true
+        stack.addArrangedSubview(explanation)
+        let syncLabel = NSTextField(wrappingLabelWithString: "")
+        syncLabel.widthAnchor.constraint(equalToConstant: 452).isActive = true
+        syncLabel.maximumNumberOfLines = 4
+        syncStatus = syncLabel
+        stack.addArrangedSubview(syncLabel)
+        let primary = button("Sign in with Google") { $0.syncAction() }
+        let exit = button("Sign out") { $0.syncLeave() }
+        syncPrimary = primary
+        syncExit = exit
+        stack.addArrangedSubview(NSStackView(views: [primary, exit]))
+        refreshPortable = { old, new in
+            speech.selectItem(at: new.useAzure ? 0 : 1)
+            editor.selectItem(at: ["raw", "ollama", "groq"].firstIndex(of: new.editor) ?? 0)
+            barCheck.state = new.bar ? .on : .off
+            updatesCheck.state = new.checkUpdates ? .on : .off
+            if resource.stringValue == (old.azure?.resource ?? "") && azureKey.stringValue.isEmpty {
+                resource.stringValue = new.azure?.resource ?? ""
+            }
+            azureKey.placeholderString = new.azure == nil ? "Azure API key" : "Saved in Keychain"
+            func entries(_ data: SyncData) -> String {
+                data.dictionary.sorted { $0.key < $1.key }.map { "\($0.key) = \($0.value)" }.joined(separator: "\n")
+            }
+            if dict.stringValue == entries(old) { dict.stringValue = entries(new) }
         }
-        stack.addArrangedSubview(syncRow)
-        stack.addArrangedSubview(check("Use the Groq key from sync on this Mac", settings.syncGroq, #selector(syncGroqChanged(_:))))
+        refreshSync()
         stack.addArrangedSubview(NSTextField(labelWithString: "Version \(coreVersion().version)"))
 
         w.contentView = stack
@@ -485,6 +523,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         buttons.removeAll()
+        refreshPortable = nil
         window = nil
     }
 
@@ -517,21 +556,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func speechChanged(_ sender: NSPopUpButton) {
         settings.useAzure = sender.indexOfSelectedItem == 0
         settings.save()
+        syncNow()
     }
     @objc private func editorChanged(_ sender: NSPopUpButton) {
         settings.editor = ["raw", "ollama", "groq"][max(0, sender.indexOfSelectedItem)]
         settings.save()
+        syncNow()
     }
     @objc private func keyEntered(_ sender: NSSecureTextField) {
         let k = sender.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if k.isEmpty { Keychain.delete("groq") } else { Keychain.write("groq", k) }
+        guard k.isEmpty ? Keychain.delete("groq") : Keychain.write("groq", k) else {
+            syncNote = "Couldn’t update the Groq key in Keychain."
+            refreshSync()
+            return
+        }
         sender.stringValue = ""
         sender.placeholderString = k.isEmpty ? "Groq API key" : "Saved in Keychain"
-        if !k.isEmpty, sync?.paired() == true, settings.syncGroq { pushGroq(k) }
+        syncNow()
     }
-    @objc private func barChanged(_ sender: NSButton) { settings.bar = sender.state == .on; settings.save() }
-    @objc private func updatesChanged(_ sender: NSButton) { settings.checkUpdates = sender.state == .on; settings.save() }
-    @objc private func syncGroqChanged(_ sender: NSButton) { settings.syncGroq = sender.state == .on; settings.save() }
+    @objc private func barChanged(_ sender: NSButton) { settings.bar = sender.state == .on; settings.save(); syncNow() }
+    @objc private func updatesChanged(_ sender: NSButton) { settings.checkUpdates = sender.state == .on; settings.save(); syncNow() }
     @objc private func dictionaryChanged(_ sender: NSTextField) {
         var d: [String: String] = [:]
         for line in sender.stringValue.split(separator: "\n") {
@@ -540,93 +584,167 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         settings.dictionary = d
         settings.save()
+        syncNow()
     }
 
-    // MARK: Key sync
+    // MARK: Sync
 
-    private func syncSummary() -> String {
-        guard let s = sync, s.paired() else {
-            return settings.relay.isEmpty && (Bundle.main.object(forInfoDictionaryKey: "DiktantRelay") as? String ?? "").isEmpty
-                ? "Sync is off. Keys stay in this Mac's Keychain." : "Not paired. Keys stay in this Mac's Keychain."
-        }
-        return "Paired. The relay stores only encrypted keys. Audio and transcripts are never synced."
+    private func refreshSync() {
+        let email = account?.email() ?? sync.flatMap { try? googleEmail(state: $0) }
+        let needsConsent = sync.map { !googleAutomatic(state: $0) } ?? false
+        let hint = needsConsent ? "Select Start sync to include your saved keys, dictionary and preferences." : ""
+        let text = [email ?? "Signed out", syncNote.isEmpty ? hint : syncNote].filter { !$0.isEmpty }.joined(separator: "\n")
+        syncStatus?.stringValue = text
+        syncStatus?.toolTip = text
+        if conflict != nil { syncPrimary?.title = "Review changes…" }
+        else if sync != nil { syncPrimary?.title = needsConsent ? "Start sync" : "Sync now" }
+        else { syncPrimary?.title = account == nil ? "Sign in with Google" : "Enter sync passphrase…" }
+        syncPrimary?.isEnabled = !syncing && login == nil
+        syncExit?.title = sync != nil ? "Sign out" : "Cancel"
+        syncExit?.isHidden = login == nil && account == nil && sync == nil
+        syncExit?.isEnabled = !syncing
+        groqField?.placeholderString = Keychain.read("groq") == nil ? "Groq API key" : "Saved in Keychain"
     }
 
-    private var relay: String {
-        settings.relay.isEmpty ? (Bundle.main.object(forInfoDictionaryKey: "DiktantRelay") as? String ?? "") : settings.relay
+    private func syncAction() {
+        if conflict != nil { reviewChanges(); return }
+        if sync != nil { syncNow(automatic: false); return }
+        if let account { unlock(account); return }
+        do {
+            let flow = try GoogleLogin(configDir: Paths.support.path)
+            guard let url = URL(string: flow.url()), NSWorkspace.shared.open(url) else {
+                throw Failure("Couldn’t open your browser.")
+            }
+            login = flow
+            syncNote = "Finish signing in with Google in your browser."
+            refreshSync()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = Result { try flow.finish() }
+                self.main {
+                    self.login = nil
+                    do {
+                        self.account = try result.get()
+                        self.syncNote = ""
+                    } catch { self.syncNote = describe(error) }
+                    self.refreshSync()
+                }
+            }
+        } catch { syncNote = describe(error); refreshSync() }
     }
 
-    private func saveSync() { if let s = sync { Keychain.write("sync", s.state()) } }
-
-    private func syncTask(_ label: String, _ body: @escaping () throws -> String) {
-        message = label
-        refresh()
-        work.async {
-            let text: String
-            do { text = try body() } catch { text = describe(error) }
-            self.main { self.saveSync(); self.message = text; self.refresh(); if self.window != nil { self.showSettings() } }
-        }
-    }
-
-    private func syncCreate() {
-        let r = relay
-        guard !r.isEmpty else { return notice("No sync relay configured") }
-        syncTask("Creating sync group…") {
-            self.sync = try SyncClient.create(relay: r, deviceName: Host.current().localizedName ?? "Mac")
-            return "Sync group created"
-        }
-    }
-
-    private func syncJoin() {
+    private func unlock(_ account: GoogleAccount) {
+        let existing = account.existing()
         let alert = NSAlert()
-        alert.messageText = "Join a sync group"
-        alert.informativeText = "Paste the invitation from your other device. It works once and expires after 10 minutes."
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Join")
+        alert.messageText = existing ? "Unlock sync" : "Create a sync passphrase"
+        alert.informativeText = existing
+            ? "Enter the sync passphrase for \(account.email())."
+            : "Choose at least 12 characters for \(account.email()). Keep this separate passphrase safe. Diktant can’t recover it."
+        let pass = NSSecureTextField()
+        pass.placeholderString = "Sync passphrase"
+        let confirmation = NSSecureTextField()
+        confirmation.placeholderString = "Confirm sync passphrase"
+        let fields = NSStackView(views: existing ? [pass] : [pass, confirmation])
+        fields.orientation = .vertical
+        fields.alignment = .leading
+        pass.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        confirmation.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        fields.frame = NSRect(x: 0, y: 0, width: 300, height: existing ? 26 : 60)
+        alert.accessoryView = fields
+        alert.window.initialFirstResponder = pass
+        alert.addButton(withTitle: existing ? "Unlock and sync" : "Create and sync")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let invite = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        syncTask("Joining…") {
-            self.sync = try SyncClient.join(invitation: invite, deviceName: Host.current().localizedName ?? "Mac")
-            return "Request sent · approve this Mac on the other device"
-        }
+        let text = pass.stringValue
+        let repeatText = confirmation.stringValue
+        do {
+            let local = try settings.syncData()
+            performSync(local) { try account.unlock(passphrase: text, confirmation: repeatText, local: local) }
+        } catch { syncNote = describe(error); refreshSync() }
     }
 
-    private func syncInvite() {
-        guard let s = sync else { return }
-        syncTask("Creating invitation…") {
-            let invite = try s.invite()
-            self.main { self.copy(invite) }
-            return "Invitation copied · paste it on the new device within 10 minutes, then approve it here"
-        }
+    private func syncNow(automatic: Bool = true) {
+        guard !syncing, conflict == nil, let state = sync, !automatic || googleAutomatic(state: state) else { return }
+        do {
+            let local = try settings.syncData()
+            performSync(local) { try googleSync(state: state, local: local) }
+        } catch { syncNote = describe(error); refreshSync() }
     }
 
-    private func syncNow() {
-        guard let s = sync else { return }
-        syncTask("Syncing…") {
-            for d in try s.devices() where !d.approved { try s.approve(id: d.id) }
-            for change in try s.pull() where change.name == "groq" {
-                // Received keys are used only when this Mac opted in. Editing mode is never changed.
-                if self.settings.syncGroq { if let v = change.value { Keychain.write("groq", v) } else { Keychain.delete("groq") } }
+    private func performSync(_ input: SyncData, _ operation: @escaping () throws -> GoogleUpdate) {
+        guard !syncing else { return }
+        syncing = true
+        syncNote = "Syncing with Google Drive…"
+        refreshSync()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try operation() }
+            self.main {
+                self.syncing = false
+                do {
+                    let update = try result.get()
+                    if update.alternative != nil {
+                        self.conflict = (input, update)
+                        self.syncNote = "Review conflicting changes to \(update.conflicts)."
+                    } else {
+                        try self.applySync(input, update, update.data)
+                    }
+                } catch { self.syncNote = describe(error) }
+                self.refreshSync()
             }
-            return "Synced"
         }
     }
 
-    private func pushGroq(_ key: String) {
-        guard let s = sync else { return }
-        syncTask("Syncing Groq key…") { try s.push(name: "groq", value: key); return "Groq key synced" }
+    private func reviewChanges() {
+        guard let (input, update) = conflict, let alternative = update.alternative else { return }
+        let alert = NSAlert()
+        alert.messageText = "Choose which changes to keep"
+        alert.informativeText = "Conflicting changes to \(update.conflicts). Other changes will be merged."
+        alert.addButton(withTitle: "Use Drive copy")
+        alert.addButton(withTitle: "Use local copy")
+        alert.addButton(withTitle: "Cancel")
+        let answer = alert.runModal()
+        guard answer == .alertFirstButtonReturn || answer == .alertSecondButtonReturn else { return }
+        conflict = nil
+        do {
+            try applySync(input, update, answer == .alertFirstButtonReturn ? update.data : alternative)
+        } catch { syncNote = describe(error) }
+        refreshSync()
+    }
+
+    private func applySync(_ before: SyncData, _ update: GoogleUpdate, _ data: SyncData) throws {
+        if try settings.syncData() != before {
+            if let account, !account.existing(), Keychain.write("google-sync", update.state) {
+                sync = update.state
+                self.account = nil
+            }
+            syncNote = "Local settings changed. Sync again."
+            syncNow()
+            return
+        }
+        if sync != update.state || data != before {
+            try settings.applySync(data, before: before, state: update.state)
+        }
+        sync = update.state
+        account = nil
+        if data != before {
+            refreshPortable?(before, data)
+            refresh()
+        }
+        syncNote = "Settings synced. Changes sync automatically."
+        if update.alternative != nil { syncNow() }
     }
 
     private func syncLeave() {
-        guard let s = sync else { return }
-        syncTask("Leaving…") {
-            try? s.leave()
-            self.sync = nil
-            Keychain.delete("sync")
-            return "Left sync group · keys on this Mac are kept"
+        if let login { login.cancel(); return }
+        guard sync == nil || Keychain.delete("google-sync") else {
+            syncNote = "Couldn’t remove the Google session from Keychain."
+            refreshSync()
+            return
         }
+        sync = nil
+        account = nil
+        conflict = nil
+        syncNote = "Local settings and the encrypted Drive copy are kept."
+        refreshSync()
     }
 
     private func main(_ block: @escaping () -> Void) { DispatchQueue.main.async(execute: block) }

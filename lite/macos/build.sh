@@ -34,9 +34,6 @@ sed -e 's/$(EXECUTABLE_NAME)/Diktant Lite/' -e 's/$(PRODUCT_BUNDLE_IDENTIFIER)/a
     -e 's/$(PRODUCT_NAME)/Diktant Lite/' -e "s/\$(MARKETING_VERSION)/$VERSION/" \
     -e "s/\$(CURRENT_PROJECT_VERSION)/$BUILD/" -e 's/$(MACOSX_DEPLOYMENT_TARGET)/14.0/' \
     macos/Info.plist > "$APP/Contents/Info.plist"
-if [ -n "${DIKTANT_RELAY_URL:-}" ]; then
-    /usr/libexec/PlistBuddy -c "Add :DiktantRelay string $DIKTANT_RELAY_URL" "$APP/Contents/Info.plist"
-fi
 plutil -lint "$APP/Contents/Info.plist"
 
 if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
