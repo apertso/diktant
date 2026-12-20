@@ -7,7 +7,7 @@ from PySide6.QtCore import QObject, QSettings, QTimer
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
-from . import startup
+from . import recordings, startup
 from .art import GREEN, MUTED, icon, logo
 from .bar import FloatingBar
 from .controls import ActionMenu
@@ -16,6 +16,7 @@ from .home import DEFAULT_CLEANUP, Home
 from .windows import (
     CTRL_WIN,
     KEYS,
+    ClipboardBusy,
     Destination,
     Hotkeys,
     Paste,
@@ -44,6 +45,7 @@ class Desktop(QObject):
             "cleanup": self.settings.value("cleanup", DEFAULT_CLEANUP),
             "bar": self.settings.value("bar", True, type=bool),
             "prepare": self.settings.value("prepare", True, type=bool),
+            "saveRecordings": self.settings.value("saveRecordings", False, type=bool),
         }
         try:
             terms = json.loads(self.settings.value("terms", "{}"))
@@ -147,9 +149,11 @@ class Desktop(QObject):
         self.settings.setValue("device", self.home.microphone.currentText())
         prepare = self.home.prepare.isChecked()
         self.settings.setValue("prepare", prepare)
+        self.settings.setValue("saveRecordings", self.home.save_recordings.isChecked())
         if self.stage in ("loading", "idle", "failed"):
             self.microphone.prepare(self.devices.get(self.home.microphone.currentText()), prepare)
         self.settings.setValue("cleanup", self.home.cleanup.currentData())
+        self.settings.remove("recognizer")
         self.settings.setValue("terms", json.dumps(self.home.terms, ensure_ascii=False))
         self.settings.setValue("bar", self.bar.show_idle)
 
@@ -206,14 +210,15 @@ class Desktop(QObject):
         if self.stage == "failed":
             self.load()
         elif self.stage == "idle":
-            self.initial = self.destination.inspect()
             self.original_focus = focus()
+            self.initial = self.destination.inspect(self.original_focus)
             self.changed_field = False
             self.final = self.draft = None
             self.take = Take(
                 self.devices.get(self.home.microphone.currentText()),
                 self.home.cleanup.currentData(),
                 self.home.terms.copy(),
+                audio=bytearray() if self.home.save_recordings.isChecked() else None,
             )
             self.worker = Recorder(self.model, self.take, self.microphone)
             self.worker.opened.connect(self.opened)
@@ -262,6 +267,7 @@ class Desktop(QObject):
             return self.done(error)
         self.draft = draft
         self.deadline = monotonic() + 1.3
+        self.clipboard_deadline = None
         self.poll()
 
     def poll(self):
@@ -275,34 +281,67 @@ class Desktop(QObject):
             self.changed_field = True
         if not self.draft:
             return
-        if self.original_focus and not self.changed_field and not self.draft.lost:
-            if modifiers_down():
-                self.final = None
-                if monotonic() < self.deadline:
-                    return
-            else:
-                # Check the final field after the user releases the shortcut.
-                if not self.final:
-                    self.final = self.destination.inspect()
-                if not self.initial.done() or not self.final.done():
-                    if monotonic() < self.deadline:
-                        return
-                elif (
-                    self.initial.result()
-                    and self.initial.result() == self.final.result()
-                    and self.paste.insert(self.initial.result(), self.draft.text)
-                ):
-                    return self.done("Draft inserted · Check Home" if self.draft.review else self.draft.fallback_note)
-        note = "Audio skipped. Check Home" if self.draft.lost else "Draft saved in Diktant"
-        if self.draft.notice and not self.draft.lost and not self.draft.review:
-            note = "Draft in Home · polish skipped"
-        self.done(note)
+        if self.draft.lost:
+            return self.done("Audio skipped. Check Home")
+        if not self.original_focus:
+            return self.undelivered("No focused editor at start")
+        if self.changed_field:
+            return self.undelivered("Focus or cursor moved")
+        if self.clipboard_deadline is not None and monotonic() >= self.clipboard_deadline:
+            return self.undelivered("Clipboard busy")
+        if modifiers_down():
+            self.final = None
+            if monotonic() < self.deadline:
+                return
+            return self.undelivered("Shortcut keys still held")
+
+        # Recheck the field after key release and before each clipboard retry.
+        if not self.final:
+            self.final = self.destination.inspect(self.original_focus)
+        if not self.initial.done() or not self.final.done():
+            if monotonic() < self.deadline:
+                return
+            return self.undelivered("Editor check timed out")
+        target = self.initial.result()
+        if not target:
+            return self.undelivered("Could not verify the input at recording start")
+        if not self.final.result():
+            return self.undelivered("Could not verify the input before paste")
+        if target != self.final.result():
+            return self.undelivered("Editor changed")
+        try:
+            if not self.paste.insert(target, self.draft.text):
+                return self.undelivered("Could not prepare or send paste")
+        except ClipboardBusy:
+            if self.clipboard_deadline is None:
+                self.clipboard_deadline = min(monotonic() + 0.2, self.deadline)
+            self.final = None
+            return
+        self.done("Draft inserted · Check Home" if self.draft.review else self.draft.fallback_note)
+
+    def undelivered(self, reason):
+        self.draft.delivery_issue = f"Not inserted · {reason}"
+        self.done("Not inserted · Copy from Home")
 
     def done(self, message):
         self.monitor.stop()
         self.pressed = None
-        if self.draft and not self.take.discard.is_set():
-            self.home.add_entry(self.draft)
+        # Wait until even a cancellation during the field check can no longer
+        # discard this take. The recorder retains its Take until the next start.
+        audio, self.take.audio = self.take.audio, None
+        if not self.take.discard.is_set():
+            if audio:
+                try:
+                    path = recordings.save(audio)
+                    if self.draft:
+                        self.draft.recording = path
+                except OSError:
+                    issue = "Couldn’t save recording"
+                    if self.draft:
+                        self.draft.recording_issue = issue
+                    message = " · ".join(filter(None, (message, issue)))
+            if self.draft:
+                self.home.add_entry(self.draft)
         self.initial = self.final = self.draft = self.take = None
         self.set_stage("idle")
         if message and message != "Cancelled":

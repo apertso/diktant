@@ -61,13 +61,13 @@ def check_text():
     return failures
 
 
-def check_audio(realtime, recognizer="gigaam"):
+def check_audio(realtime):
     from diktant import playback
     from speech import Session, load_asr
 
     rows = cases("audio")
-    print(f"Recognizer  {recognizer} INT8")
-    model = load_asr(recognizer=recognizer)
+    print("Recognizer  GigaAM INT8")
+    model = load_asr()
     word_errors = words = exact = allowed = failed = 0
     times = []
     for case in rows:
@@ -225,7 +225,6 @@ def main():
     mode.add_argument("--editor-only", action="store_true", help="time the six fixed editor cases")
     mode.add_argument("--revisions", action="store_true", help="check On-device AI self-corrections and controls")
     mode.add_argument("--realtime", action="store_true", help="run audio at recording speed with Smart and LFM3")
-    mode.add_argument("--parakeet", action="store_true", help="compare cached Parakeet v3 on the same batch audio")
     mode.add_argument("--android", action="store_true", help="time the editor via USB and an Android llama-server on port 8080")
     mode.add_argument("--llama-port", type=int, help="run editor cases on a loopback llama-server running Murmur LFM3")
     args = parser.parse_args()
@@ -237,8 +236,8 @@ def main():
         parser.error("port must be between 1 and 65535")
     if args.editor_only or args.llama_port:
         return int(bool(check_editor(args.llama_port)))
-    if args.audio_only or args.realtime or args.parakeet:
-        return int(bool(check_audio(args.realtime, "parakeet" if args.parakeet else "gigaam")))
+    if args.audio_only or args.realtime:
+        return int(bool(check_audio(args.realtime)))
     failures = check_text()
     if not args.text_only:
         failures += check_audio(False)

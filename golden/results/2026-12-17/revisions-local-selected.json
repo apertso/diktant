@@ -1,0 +1,213 @@
+{
+  "schema": 1,
+  "created": "20261217T163429.844841Z",
+  "editor": "local",
+  "label": "concise",
+  "suite": "revisions",
+  "fixture": "abc04cc60473dfdd",
+  "code": {
+    "editing": "cfd9d1bf91f710ce",
+    "smart": "2c6c8b64dd5eeefe",
+    "revisions": "c2afc6cded5fb681",
+    "groq_editor": "54fee026a28b7515",
+    "gemini": "e62524087124d1d3",
+    "chat_completion": "2bdb628f9ce4395c",
+    "benchmark_editors": "cfab48b1c8d8dd93"
+  },
+  "seed": 42,
+  "repeat": 1,
+  "recognition_ms": 320,
+  "platform": "Windows",
+  "cpu": "Intel64 Family 6 Model 140 Stepping 1, GenuineIntel",
+  "runner_mib_before": 5848,
+  "runner_mib_after": 5850,
+  "rows": [
+    {
+      "id": "ru-details",
+      "iteration": 1,
+      "outcome": "preserved",
+      "model": "gemma4:e2b",
+      "draft": "Оставь 5 коробок на полке и 2 на полу.",
+      "result": "Оставь 5 коробок на полке и 2 на полу.",
+      "issue": "",
+      "edit_ms": 1038.35,
+      "stop_ms": 1358.35
+    },
+    {
+      "id": "en-count",
+      "iteration": 1,
+      "outcome": "corrected",
+      "model": "gemma4:e2b",
+      "draft": "Reserve 4 seats, actually 6 for dinner.",
+      "result": "Reserve 6 seats for dinner.",
+      "issue": "",
+      "edit_ms": 846.23,
+      "stop_ms": 1166.23
+    },
+    {
+      "id": "ru-contrast",
+      "iteration": 1,
+      "outcome": "preserved",
+      "model": "diktant-murmur:lfm3",
+      "draft": "Давай созвонимся в 3, а не в 4.",
+      "result": "Давай созвонимся в 3, а не в 4.",
+      "issue": "",
+      "edit_ms": 3446.76,
+      "stop_ms": 3766.76
+    },
+    {
+      "id": "ru-options",
+      "iteration": 1,
+      "outcome": "preserved",
+      "model": "gemma4:e2b",
+      "draft": "Будем печатать 20 или 40 экземпляров?",
+      "result": "Будем печатать 20 или 40 экземпляров?",
+      "issue": "",
+      "edit_ms": 1051.23,
+      "stop_ms": 1371.23
+    },
+    {
+      "id": "en-details",
+      "iteration": 1,
+      "outcome": "preserved",
+      "model": "gemma4:e2b",
+      "draft": "We need 2 bags and 3 boxes.",
+      "result": "We need 2 bags and 3 boxes.",
+      "issue": "",
+      "edit_ms": 937.93,
+      "stop_ms": 1257.93
+    },
+    {
+      "id": "en-options",
+      "iteration": 1,
+      "outcome": "preserved",
+      "model": "gemma4:e2b",
+      "draft": "Can we reserve 4 or 5 seats?",
+      "result": "Can we reserve 4 or 5 seats?",
+      "issue": "",
+      "edit_ms": 890.53,
+      "stop_ms": 1210.53
+    },
+    {
+      "id": "en-contrast",
+      "iteration": 1,
+      "outcome": "preserved",
+      "model": "gemma4:e2b",
+      "draft": "The price is 10, not 12.",
+      "result": "The price is 10, not 12.",
+      "issue": "",
+      "edit_ms": 843.14,
+      "stop_ms": 1163.14
+    },
+    {
+      "id": "en-order",
+      "iteration": 1,
+      "outcome": "corrected",
+      "model": "gemma4:e2b",
+      "draft": "For room 7, order 15 folders, sorry, make that 18, and 2 labels.",
+      "result": "For room 7, order 18 folders and 2 labels.",
+      "issue": "",
+      "edit_ms": 1235.54,
+      "stop_ms": 1555.54
+    },
+    {
+      "id": "ru-negative",
+      "iteration": 1,
+      "outcome": "preserved",
+      "model": "gemma4:e2b",
+      "draft": "Не отправляй отчёт до 16:00.",
+      "result": "Не отправляй отчёт до 16:00.",
+      "issue": "",
+      "edit_ms": 1359.38,
+      "stop_ms": 1679.38
+    },
+    {
+      "id": "ru-departure",
+      "iteration": 1,
+      "outcome": "corrected",
+      "model": "diktant-murmur:lfm3",
+      "draft": "Давай уедем в 9, а не давай в 11.",
+      "result": "Давай уедем в 11.",
+      "issue": "",
+      "edit_ms": 1741.14,
+      "stop_ms": 2061.14
+    },
+    {
+      "id": "ru-time",
+      "iteration": 1,
+      "outcome": "corrected",
+      "model": "diktant-murmur:lfm3",
+      "draft": "Вылет в 20:00. Нет, в 21:30 из второго терминала.",
+      "result": "Вылет в 21:30 из второго терминала.",
+      "issue": "",
+      "edit_ms": 1936.9,
+      "stop_ms": 2256.9
+    },
+    {
+      "id": "en-paint",
+      "iteration": 1,
+      "outcome": "corrected",
+      "model": "gemma4:e2b",
+      "draft": "Use red, no, I mean blue paint.",
+      "result": "Use blue paint.",
+      "issue": "",
+      "edit_ms": 938.94,
+      "stop_ms": 1258.94
+    },
+    {
+      "id": "en-negative",
+      "iteration": 1,
+      "outcome": "preserved",
+      "model": "gemma4:e2b",
+      "draft": "Do not open the gate before 8 pm.",
+      "result": "Do not open the gate before 8 pm.",
+      "issue": "",
+      "edit_ms": 1558.8,
+      "stop_ms": 1878.8
+    },
+    {
+      "id": "ru-color",
+      "iteration": 1,
+      "outcome": "corrected",
+      "model": "diktant-murmur:lfm3",
+      "draft": "Выбери синий, ой, нет, зелёный фон.",
+      "result": "Выбери зелёный фон.",
+      "issue": "",
+      "edit_ms": 2092.05,
+      "stop_ms": 2412.05
+    },
+    {
+      "id": "en-time",
+      "iteration": 1,
+      "outcome": "corrected",
+      "model": "gemma4:e2b",
+      "draft": "Set the alarm for 6 pm. Actually, 7:30.",
+      "result": "Set the alarm for 7:30 pm.",
+      "issue": "",
+      "edit_ms": 2702.86,
+      "stop_ms": 3022.86
+    },
+    {
+      "id": "ru-call",
+      "iteration": 1,
+      "outcome": "corrected",
+      "model": "diktant-murmur:lfm3",
+      "draft": "Давай созвонимся в 3, а не давай в 4.",
+      "result": "Давай созвонимся в 4.",
+      "issue": "",
+      "edit_ms": 2100.76,
+      "stop_ms": 2420.76
+    },
+    {
+      "id": "ru-quantity",
+      "iteration": 1,
+      "outcome": "corrected",
+      "model": "diktant-murmur:lfm3",
+      "draft": "Возьми 8 стульев, нет, лучше 6 для гостей.",
+      "result": "Возьми 6 стульев для гостей.",
+      "issue": "",
+      "edit_ms": 2361.54,
+      "stop_ms": 2681.54
+    }
+  ]
+}

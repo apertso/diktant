@@ -1,0 +1,156 @@
+{
+  "schema": 1,
+  "created": "20261217T163654.316007Z",
+  "editor": "groq",
+  "label": "concise",
+  "suite": "audit",
+  "fixture": "bcc7c667edec654d",
+  "code": {
+    "editing": "cfd9d1bf91f710ce",
+    "smart": "2c6c8b64dd5eeefe",
+    "revisions": "c2afc6cded5fb681",
+    "groq_editor": "063342a61d9d90ef",
+    "gemini": "e62524087124d1d3",
+    "chat_completion": "2bdb628f9ce4395c",
+    "benchmark_editors": "cfab48b1c8d8dd93"
+  },
+  "seed": 42,
+  "repeat": 1,
+  "recognition_ms": 320,
+  "platform": "Windows",
+  "cpu": "Intel64 Family 6 Model 140 Stepping 1, GenuineIntel",
+  "rows": [
+    {
+      "id": "ru-move",
+      "iteration": 1,
+      "outcome": "corrected",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "Выход на маршрут в 6:20. Нет, в 7:10 от пристани.",
+      "result": "Выход на маршрут в 7:10 от пристани.",
+      "issue": "",
+      "edit_ms": 258.36,
+      "stop_ms": 584.46
+    },
+    {
+      "id": "en-remind",
+      "iteration": 1,
+      "outcome": "rejected",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "Please close the door. And please remember to close it again after lunch.",
+      "result": "Please close the door. And please remember to close it again after lunch.",
+      "issue": "Rewrite rejected · request changed",
+      "edit_ms": 370.08,
+      "stop_ms": 691.17
+    },
+    {
+      "id": "en-island",
+      "iteration": 1,
+      "outcome": "corrected",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "I think we should sail. Around the island. Before it gets dark.",
+      "result": "I think we should sail around the island before it gets dark.",
+      "issue": "",
+      "edit_ms": 313.06,
+      "stop_ms": 634.55
+    },
+    {
+      "id": "ru-calendar",
+      "iteration": 1,
+      "outcome": "corrected",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "Напомни про ремонт в среду, ой, нет, в пятницу.",
+      "result": "Напомни про ремонт в пятницу.",
+      "issue": "",
+      "edit_ms": 500.46,
+      "stop_ms": 821.6
+    },
+    {
+      "id": "ru-maybe",
+      "iteration": 1,
+      "outcome": "preserved",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "Я, наверное, не успею к началу экскурсии.",
+      "result": "Я, наверное, не успею к началу экскурсии.",
+      "issue": "",
+      "edit_ms": 158.58,
+      "stop_ms": 479.69
+    },
+    {
+      "id": "ru-bricks",
+      "iteration": 1,
+      "outcome": "corrected",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "На площадке лежит лежит куча кирпичей.",
+      "result": "На площадке лежит куча кирпичей.",
+      "issue": "",
+      "edit_ms": 244.08,
+      "stop_ms": 565.32
+    },
+    {
+      "id": "mix-credit",
+      "iteration": 1,
+      "outcome": "preserved",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "На экране написано «Game over». Кто победил?",
+      "result": "На экране написано «Game over». Кто победил?",
+      "issue": "",
+      "edit_ms": 261.0,
+      "stop_ms": 582.36
+    },
+    {
+      "id": "en-risk",
+      "iteration": 1,
+      "outcome": "preserved",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "I don't think the glass is cracked. Could you check?",
+      "result": "I don't think the glass is cracked. Could you check?",
+      "issue": "",
+      "edit_ms": 266.5,
+      "stop_ms": 587.94
+    },
+    {
+      "id": "en-context2",
+      "iteration": 1,
+      "outcome": "preserved",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "One scale measures grams and the other measures ounces.",
+      "result": "One scale measures grams and the other measures ounces.",
+      "issue": "",
+      "edit_ms": 201.69,
+      "stop_ms": 523.04
+    },
+    {
+      "id": "en-storm",
+      "iteration": 1,
+      "outcome": "corrected",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "Both shelters is open until noon.",
+      "result": "Both shelters are open until noon.",
+      "issue": "",
+      "edit_ms": 456.97,
+      "stop_ms": 779.3
+    },
+    {
+      "id": "en-circle",
+      "iteration": 1,
+      "outcome": "corrected",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "Draw a circle with a radius of 12 cm, sorry, make that 14 cm.",
+      "result": "Draw a circle with a radius of 14 cm.",
+      "issue": "",
+      "edit_ms": 316.73,
+      "stop_ms": 638.11
+    },
+    {
+      "id": "mix-task2",
+      "iteration": 1,
+      "outcome": "preserved",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "Добавь команду Reset zoom в меню View.",
+      "result": "Добавь команду Reset zoom в меню View.",
+      "issue": "",
+      "edit_ms": 203.27,
+      "stop_ms": 525.39
+    }
+  ]
+}

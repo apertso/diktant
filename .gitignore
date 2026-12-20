@@ -1,5 +1,6 @@
 .venv/
 .bench/
+voice-samples/
 .ruff_cache/
 __pycache__/
 *.py[cod]

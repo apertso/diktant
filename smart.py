@@ -14,6 +14,7 @@ from editing import (
     CORRECTION_CUE,
     clean,
     content_notes,
+    numbered_list,
     numbers_changed,
     polish,
     resolve_meeting_times,
@@ -31,10 +32,14 @@ STRUCTURE = re.compile(r"\b(?:во[- ]первых|во[- ]вторых|в[- ]т
 _DIRECT_REQUEST = re.compile(r"\b(?:can|could|would|will) you\b", re.IGNORECASE)
 _ASK_TO = re.compile(r"\b(?:(?:I|we) (?:want|need|would like) you to|please) ([a-z]+)\b", re.IGNORECASE)
 _NEGATION = r"\b(?:не|нет|никогда|not|never|no)\b|n['’]t\b"
+_POLAR_QUESTIONS = (
+    (r"\b(?:whether|if)\b", r"\bwhether\s+or\s+not\b|\b(?:whether|if)\b[^.!?\n]*?\bor\s+not(?=\s*[.?!]?\s*$)"),
+    (r"\bли\b", r"\bли\b[^.!?\n]*?\bили\s+нет(?=\s*[.?!]?\s*$)"),
+)
+_POLITENESS = re.compile(r"\b(?:please|пожалуйста)\b", re.IGNORECASE)
 _SIGNALS = [
-    (_NEGATION, "negation changed"),
-    (r"\b(?:наверное|вероятно|возможно|я думаю|I think|probably|maybe|perhaps|might|may need)\b",
-     "uncertainty changed"),
+    (r"\b(?:all|every|each|все|всех|всем|всеми|кажд(?:ый|ая|ое|ую|ого|ой|ому|ом|ым))\b", "scope changed"),
+    (groq_editor.UNCERTAINTY, "uncertainty changed"),
     (r"\b(?:I can help|я могу помочь)\b", "offer of help changed"),
     (r"\b(?:пока не|not yet)\b", "timing changed"),
     (r"\bNeeds Verification\b", "status changed"),
@@ -89,16 +94,54 @@ def edit_issue(source, result, *, whole=False):
     return (whole and _quotation_issue(source, result)) or _message_issue(source, result, whole=whole)
 
 
+def _negations(text, revisions=()):
+    # A standalone negative between verified values can be a retraction.
+    return [m for m in re.finditer(_NEGATION, text, re.IGNORECASE)
+            if not (m[0].lower() in {"no", "нет", "не"}
+                    and any(a <= m.start() < b for a, b in revisions))]
+
+
+def _polarity(text, other, revisions=()):
+    # Compare predicate negations separately from optional alternatives in
+    # indirect questions. The question marker must survive in both versions.
+    negatives = _negations(text, revisions)
+    if negatives:
+        for marker, alternative in _POLAR_QUESTIONS:
+            if re.search(marker, other, re.IGNORECASE):
+                ends = {m.end() for m in re.finditer(alternative, text, re.IGNORECASE)}
+                negatives = [m for m in negatives if m.end() not in ends]
+    return len(negatives)
+
+
+def _retains_detail(source, after):
+    """Allow substantial compression only with evidence from across the message."""
+    kept = set(after)
+    details = set()
+    for part in re.split(r"[.!?\n]+", source.lower()):
+        words = re.findall(r"\w+", part)
+        # A repeated phrase elsewhere must not mask a lost sentence.
+        if len(words) >= 2 and kept.isdisjoint(w for w in words if len(w) >= 4):
+            return False
+        details.update(w for w in words if len(w) >= 5)
+    # Count distinct longer words so repetitions and short function words
+    # don't dominate. The character floor in content_notes still applies.
+    retained = len(details & kept)
+    return retained >= 3 and 3 * retained >= 2 * len(details)
+
+
 def _message_issue(source, result, *, whole, merged=False, revisions=(), grammar_reference=None):
+    # Turning an indirect request into a direct question can change who
+    # should find out the answer. Preserve the request on uncertain edits.
+    if "?" not in source and "?" in result:
+        for marker, _ in _POLAR_QUESTIONS:
+            if re.search(marker, source, re.IGNORECASE) and not re.search(marker, result, re.IGNORECASE):
+                return "request changed"
+    if _POLITENESS.search(source) and not _POLITENESS.search(result):
+        return "politeness lost"
+    if _polarity(source, result, revisions) != _polarity(result, source):
+        return "negation changed"
     for pattern, reason in _SIGNALS:
         if bool(re.search(pattern, source, re.IGNORECASE)) != bool(re.search(pattern, result, re.IGNORECASE)):
-            if reason == "negation changed" and revisions:
-                # A standalone negative between superseded and replacement
-                # values can be the retraction. Protect all other negations.
-                negatives = list(re.finditer(pattern, source, re.IGNORECASE))
-                if negatives and all(m[0].lower() in {"no", "нет", "не"}
-                                     and any(a <= m.start() < b for a, b in revisions) for m in negatives):
-                    continue
             return reason
     # "I want you to check" can become "Please check", never "I will check".
     for verb in _ASK_TO.findall(source):
@@ -122,7 +165,8 @@ def _message_issue(source, result, *, whole, merged=False, revisions=(), grammar
             short, long = sorted(diff[0], key=len)
             if re.fullmatch(r"[a-z]{3,}", short) and long == short + "s":
                 return "singular or plural changed"
-    if not merged and not revisions and len(result.split()) < len(source.split()) * 0.6:
+    if (not merged and not revisions and len(result.split()) < len(source.split()) * 0.6
+            and not _retains_detail(source, after)):
         return "too much removed"
     return ""
 
@@ -141,6 +185,16 @@ def check_groq_reply(source, candidate, changes=(), phonetic=()):
     if not candidate:
         return source, "empty rewrite"
     revisions = revision_spans(source, candidate, changes)
+    if revisions is None and not changes and "\n" in candidate:
+        # Allow only mechanical numbering of a supported spoken list. Compare
+        # each line separately, keeping all quantities and their positions.
+        layout = numbered_list(source)
+        if layout != source:
+            def lines(text):
+                return [line.strip().rstrip(".,;").casefold() for line in text.splitlines() if line.strip()]
+
+            if lines(layout) == lines(candidate):
+                revisions = []
     if revisions is None:
         return source, "numbers changed" if re.search(r"\d", source + candidate) else "unverified correction"
     reference = groq_editor.language_reference(source, phonetic)

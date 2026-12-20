@@ -2,7 +2,6 @@
 
 import ctypes
 import sys
-from pathlib import Path
 
 
 def main():
@@ -10,6 +9,7 @@ def main():
     from PySide6.QtWidgets import QApplication
 
     from desktop.art import logo
+    from desktop.history import SERVER_NAME, serve
     from desktop.home import apply_style
 
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Diktant.Desktop")
@@ -21,7 +21,7 @@ def main():
 
     server = QLocalServer()
     server.setSocketOptions(QLocalServer.UserAccessOption)
-    name = "Diktant-desktop-" + Path.home().name
+    name = SERVER_NAME
     start_in_tray = "--tray" in sys.argv
     client = QLocalSocket()
     client.connectToServer(name)
@@ -40,20 +40,8 @@ def main():
 
     def handle_launch():
         conn = server.nextPendingConnection()
-        if not conn:
-            return
-
-        def receive():
-            if conn.readAll() == b"show":
-                desktop.home.reveal()
-            conn.close()
-
-        conn.disconnected.connect(conn.deleteLater)
-        conn.readyRead.connect(receive)
-        if conn.bytesAvailable():
-            receive()
-        elif conn.state() == QLocalSocket.UnconnectedState:
-            conn.deleteLater()
+        if conn:
+            serve(conn, desktop)
 
     server.newConnection.connect(handle_launch)
     while server.hasPendingConnections():

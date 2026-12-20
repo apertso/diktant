@@ -1,6 +1,7 @@
 """Diktant for Windows. Offline dictation with optional Groq or Gemini text editing."""
 
 import argparse
+import json
 from contextlib import ExitStack
 from http.client import HTTPException
 from pathlib import Path
@@ -177,6 +178,9 @@ def run_once(model, options, path=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--status", action="store_true", help="check desktop readiness and audio saving")
+    modes.add_argument("--history", nargs="?", const=1, type=int, metavar="N",
+                       help="read the latest N desktop dictations as JSON (default 1, maximum 40)")
     modes.add_argument("--devices", action="store_true", help="list input devices without recording")
     modes.add_argument("--setup", action="store_true", help="download and verify the ASR model")
     modes.add_argument("--wav", nargs="+", type=Path, help="benchmark 16 kHz mono PCM16 WAV files")
@@ -189,6 +193,18 @@ def main():
                         help="show original, fast cleanup and full local edit")
     parser.add_argument("--realtime", action="store_true", help="feed WAVs at microphone speed")
     options = parser.parse_args()
+    if options.status:
+        from desktop.history import read_status
+
+        print(json.dumps(read_status(), indent=2))
+        return
+    if options.history is not None:
+        if not 1 <= options.history <= 40:
+            parser.error("--history expects a count from 1 to 40")
+        from desktop.history import read_history
+
+        print(json.dumps(read_history(options.history), ensure_ascii=False, indent=2))
+        return
     cloud = options.mode in ("groq", "gemini")
     if cloud and options.editor:
         parser.error(f"--editor selects local models only. Omit it for --mode {options.mode}.")

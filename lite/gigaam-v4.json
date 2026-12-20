@@ -1,0 +1,35 @@
+{
+  "model": "gigaam-v4-e2e-rnnt",
+  "quantization": "int8",
+  "repository": "istupakov/gigaam-v4-onnx",
+  "revision": "a4c476374f33b39f014838dc0e7fb2232e4700d0",
+  "files": {
+    "config.json": {
+      "platforms": ["windows", "macos"],
+      "bytes": 136,
+      "sha256": "b59c9ed104261ee91ae634e545cded67dd351c9cb80613b54d1fcdd7965eb1a3"
+    },
+    "v4_rnnt_encoder.int8.onnx": {
+      "bytes": 246558713,
+      "sha256": "3abfdcb3eb0d5577b217c3e5ccb7ce7a758aa3d44e8f4b5e3ebe27d03d39c157"
+    },
+    "v4_rnnt_e2e_decoder.int8.onnx": {
+      "bytes": 2156586,
+      "sha256": "2a99ad1b0628ed070c1abacfa96625580b9bdc53c698191a4946855e3c42bd5a"
+    },
+    "v4_rnnt_e2e_joint.int8.onnx": {
+      "bytes": 695687,
+      "sha256": "e1071b3d31206d9afcc4e9f9e13fea4f8e2fe3f32aaecce1195d1a886849372b"
+    },
+    "v4_rnnt_e2e_vocab.txt": {
+      "bytes": 9982,
+      "sha256": "4af4f59269ff664ea6a55838b12fa0cb5e07bd5e019202b4d38b3fbc9275e923"
+    }
+  },
+  "bundledFrontend": {
+    "source": "onnx-asr==0.13.0",
+    "path": "onnx_asr/preprocessors/data/gigaam_v4.onnx",
+    "bytes": 44359,
+    "sha256": "0196a5ba14af53db9ed37b8647d2c8f10ecdedaf643c758e30fbd9f1fa84b56f"
+  }
+}

@@ -12,6 +12,60 @@ enabled = sys.platform == "win32" and importlib.util.find_spec("PySide6") is not
 
 @unittest.skipUnless(enabled, "Requires requirements-windows.txt")
 class DesktopWidgetTests(unittest.TestCase):
+    def test_history_socket_reads_only_current_entries(self):
+        import subprocess
+        from time import monotonic, sleep
+        from types import SimpleNamespace
+        from uuid import uuid4
+
+        from PySide6.QtNetwork import QLocalServer
+
+        from desktop.engine import Draft
+        from desktop.history import serve
+
+        home = self.home()
+        home.add_entry(Draft("Расписание готово.", "Расписание готово.", 1))
+        home.add_entry(Draft("Bring two chairs.", "Bring three, sorry, two chairs.", 2,
+                             delivery_issue="Editor changed"))
+        server = QLocalServer()
+        server.setSocketOptions(QLocalServer.UserAccessOption)
+        name = "Diktant-test-" + uuid4().hex
+        self.assertTrue(server.listen(name))
+        self.addCleanup(server.close)
+        desktop = SimpleNamespace(home=home, stage="idle", paste=SimpleNamespace(pending=None))
+        server.newConnection.connect(lambda: serve(server.nextPendingConnection(), desktop))
+
+        def fetch(limit=None):
+            query = f"read_history({limit}, {name!r})" if limit else f"read_status({name!r})"
+            script = f"from desktop.history import read_history, read_status; import json; print(json.dumps({query}))"
+            with subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE) as reply:
+                deadline = monotonic() + 5
+                while reply.poll() is None and monotonic() < deadline:
+                    self.app.processEvents()
+                    sleep(0.005)
+                data, _ = reply.communicate(timeout=1)
+                self.assertEqual(reply.returncode, 0)
+                return json.loads(data)
+
+        self.assertEqual(fetch(), {"ready": True, "save_recordings": False})
+        home.save_recordings.click()
+        desktop.paste.pending = (1, [])
+        self.assertEqual(fetch(), {"ready": False, "save_recordings": True})
+        desktop.paste.pending = None
+        desktop.stage = "recording"
+        self.assertFalse(fetch()["ready"])
+        latest, = fetch(1)
+        self.assertEqual(latest["original"], "Bring three, sorry, two chairs.")
+        self.assertEqual(latest["text"], "Bring two chairs.")
+        self.assertFalse(latest["paste_sent"])
+        self.assertEqual(latest["issue"], "Editor changed")
+        self.assertIsNone(latest["recording"])
+        home.remove_entry(0)
+        remaining, = fetch(40)
+        self.assertEqual(remaining["original"], "Расписание готово.")
+        home.remove_entry(0)
+        self.assertEqual(fetch(40), [])
+
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QApplication
@@ -98,11 +152,33 @@ class DesktopWidgetTests(unittest.TestCase):
             center = idle.rect().center()
             self.assertEqual(hovered.pixelColor(center).alpha(), 255)
             graphite = idle.pixelColor(center)
-            self.assertEqual(graphite.alpha(), 204)
+            self.assertEqual(graphite.alpha(), 145)
             # Premultiplied alpha can round a channel by one level.
             for value, expected in zip(graphite.getRgb()[:3], (80, 87, 91)):
                 self.assertAlmostEqual(value, expected, delta=1)
             self.assertEqual(bar.geometry(), bounds)
+
+    def test_idle_rim_sits_outside_the_full_fill(self):
+        from PySide6.QtGui import QImage
+
+        from desktop.bar import FloatingBar
+
+        bar = FloatingBar()
+        self.addCleanup(bar.deleteLater)
+        bar.show_idle = False  # Keep the pointer from triggering the hover animation.
+        bar.set_stage("idle")
+        # Render at 1x regardless of the desktop scale.
+        image = QImage(bar.size(), QImage.Format_ARGB32_Premultiplied)
+        image.fill(0)
+        bar.render(image)
+        x, y = image.width() // 2, image.height() // 2
+        fill = image.pixelColor(x, y).getRgb()
+        rim = (255, 255, 255, 85)
+        # Antialiasing mixes the rim and fill at the rounded ends.
+        threshold = (fill[3] + rim[3]) / 2
+        self.assertEqual(sum(image.pixelColor(i, y).alpha() > threshold for i in range(image.width())), 38)
+        column = [image.pixelColor(x, j).getRgb() for j in range(y - 3, y + 4)]
+        self.assertEqual(column, [rim] + [fill] * 5 + [rim])
 
     @patch("groq_editor.keys.saved_key", return_value="mocked")
     def test_cleanup_keyboard_dropdown_and_microphone_switch(self, saved):
@@ -195,10 +271,12 @@ class DesktopWidgetTests(unittest.TestCase):
             settings = QSettings(str(Path(folder) / "test.ini"), QSettings.IniFormat)
             settings.setValue("key", "Off")
             settings.setValue("cleanup", "Gemini (cloud)")
+            settings.setValue("recognizer", "retired")
             desktop = Desktop(settings, Mock(), start_in_tray=True)
             try:
                 desktop.show_settings()
                 self.assertEqual(settings.value("cleanup"), "Polished")
+                self.assertFalse(settings.contains("recognizer"))
                 self.assertEqual(desktop.home.privacy_text.text(), "On-device")
                 self.assertFalse(desktop.home.groq_settings.isVisible())
                 fields = desktop.home.pages.widget(2).findChildren(QLineEdit)
@@ -415,6 +493,9 @@ class DesktopWidgetTests(unittest.TestCase):
                 desktop.visibility.trigger()
                 self.assertTrue(desktop.home.bar.isChecked())
                 desktop.show_settings()
+                self.assertFalse(desktop.home.save_recordings.isChecked())
+                desktop.home.save_recordings.click()
+                self.assertTrue(settings.value("saveRecordings", type=bool))
                 switch = desktop.home.autostart
                 self.assertFalse(switch.isChecked())
                 switch.click()
@@ -428,6 +509,42 @@ class DesktopWidgetTests(unittest.TestCase):
                 self.assertFalse(desktop.home.startup_warning.isVisible())
             finally:
                 desktop.close()
+
+    def test_saved_audio_history_open_delete_and_clear(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from desktop import recordings
+        from desktop.engine import Draft
+        from desktop.history import snapshot
+
+        home = self.home()
+        with TemporaryDirectory() as root, patch.dict(os.environ, LOCALAPPDATA=root):
+            earlier = recordings.save(bytes(640))
+            draft = Draft("Tea.", "Tea.", 0.02, recording=recordings.save(bytes(640)))
+            home.add_entry(draft)
+            self.assertEqual(snapshot(home.entries, 1)[0]["recording"], str(draft.recording))
+            with (
+                patch("desktop.home.show_actions", side_effect=lambda menu, _: menu.actions()[1]),
+                patch("desktop.home.QDesktopServices.openUrl", return_value=True) as opened,
+            ):
+                home.options(home.entries[0], None)
+                self.assertEqual(Path(opened.call_args.args[0].toLocalFile()), draft.recording)
+                home.open_recordings()
+                self.assertEqual(Path(opened.call_args.args[0].toLocalFile()), earlier.parent)
+            with patch.object(Path, "unlink", side_effect=PermissionError):
+                home.remove_entry(0)
+                self.assertEqual(len(home.entries), 1)
+                self.assertIn("delete", home.status.text())
+            missing = recordings.save(bytes(640))
+            home.add_entry(Draft("Coffee.", "Coffee.", 0.02, recording=missing))
+            missing.unlink()
+            self.assertIsNone(snapshot(home.entries, 1)[0]["recording"])
+            with patch("desktop.home.show_actions", side_effect=lambda menu, _: menu.actions()[0]):
+                home.clear_entries()
+            self.assertFalse(home.entries)
+            self.assertFalse(draft.recording.exists())
+            self.assertTrue(earlier.exists())
 
     def test_fallback_reason_stays_with_draft_until_removed(self):
         from PySide6.QtWidgets import QLabel
@@ -533,6 +650,99 @@ class DesktopWidgetTests(unittest.TestCase):
 
 @unittest.skipUnless(enabled, "Requires requirements-windows.txt")
 class DesktopTests(unittest.TestCase):
+    def test_recording_matches_full_input_even_when_paste_fails(self):
+        import wave
+        from contextlib import nullcontext
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock
+
+        from desktop import recordings
+        from desktop.app import Desktop
+        from desktop.engine import Take, record
+        from speech import FRAME_BYTES, RATE
+
+        with wave.open("golden/audio/en-brief.wav", "rb") as wav:
+            speech = wav.readframes(wav.getnframes())
+        # Include silence that the recognizer normally trims.
+        pcm = bytes(RATE * 2) + speech + bytes((-len(speech)) % FRAME_BYTES + RATE * 2)
+        take = Take(None, "Polished", {}, audio=bytearray())
+        frames = iter(range(0, len(pcm), FRAME_BYTES))
+
+        def read(samples):
+            start = next(frames)
+            if start + FRAME_BYTES == len(pcm):
+                take.request_stop()
+            return pcm[start:start + FRAME_BYTES], False
+
+        with (
+            TemporaryDirectory() as root,
+            patch.dict(os.environ, LOCALAPPDATA=root),
+            patch("desktop.engine.polish_message", side_effect=lambda text, **kw: (text, "")),
+        ):
+            model = Mock()
+            model.recognize.return_value = "Bring a jacket."
+            draft = record(model, take, Mock(), Mock(), Mock(), lambda **kw: nullcontext(Mock(read=read)))
+            self.assertFalse(list(recordings.folder().iterdir()))
+            desktop = Mock(take=take, draft=draft)
+            desktop.done = lambda message: Desktop.done(desktop, message)
+            Desktop.undelivered(desktop, "Editor changed")
+            desktop.home.add_entry.assert_called_once_with(draft)
+            self.assertIsNone(take.audio)
+            self.assertIn("Editor changed", draft.delivery_issue)
+            with wave.open(str(draft.recording), "rb") as saved:
+                self.assertEqual(saved.getparams()[:3], (1, 2, RATE))
+                self.assertEqual(saved.readframes(saved.getnframes()), pcm)
+
+    def test_recording_disabled_cancelled_empty_and_failed(self):
+        from unittest.mock import Mock
+
+        from desktop.app import Desktop
+        from desktop.engine import Draft, Take
+
+        with patch("desktop.app.recordings.save") as save:
+            for audio, discard in [(None, False), (bytearray(), False), (bytearray(640), True)]:
+                take = Take(None, "Polished", {}, audio=audio)
+                if discard:
+                    take.discard.set()
+                desktop = Mock(take=take, draft=Draft("Rain.", "Rain.", 0.02))
+                Desktop.done(desktop, "")
+                self.assertIsNone(take.audio)
+                if discard:
+                    desktop.home.add_entry.assert_not_called()
+            save.assert_not_called()
+            take = Take(None, "Polished", {}, audio=bytearray(640))
+            desktop = Mock(take=take, draft=None)
+            Desktop.done(desktop, "No speech detected")
+            save.assert_called_once_with(bytes(640))
+            desktop.home.add_entry.assert_not_called()
+            save.side_effect = PermissionError
+            draft = Draft("Rain.", "Rain.", 0.02)
+            desktop = Mock(take=Take(None, "Polished", {}, audio=bytearray(640)), draft=draft)
+            Desktop.done(desktop, "")
+            desktop.home.add_entry.assert_called_once_with(draft)
+            self.assertIn("save recording", draft.history_note)
+            self.assertFalse(draft.delivery_issue)
+            self.assertEqual(draft.text, "Rain.")
+            self.assertIsNone(draft.recording)
+
+    def test_recording_rotation_and_incomplete_writes(self):
+        from tempfile import TemporaryDirectory
+
+        from desktop import recordings
+
+        with TemporaryDirectory() as root, patch.dict(os.environ, LOCALAPPDATA=root):
+            folder = recordings.folder()
+            unrelated = folder / "Diktant-imported.wav"
+            unrelated.write_bytes(b"keep")
+            oldest = recordings.save(bytes(640))
+            os.utime(oldest, (1, 1))
+            saved = [recordings.save(bytes(640)) for _ in range(40)]
+            self.assertFalse(oldest.exists())
+            with patch("wave.Wave_write.writeframes", side_effect=OSError):
+                with self.assertRaises(OSError):
+                    recordings.save(bytes(640))
+            self.assertEqual(set(folder.iterdir()), {unrelated, *saved})
+
     def test_startup_shortcut_round_trip(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory
@@ -716,6 +926,24 @@ class DesktopTests(unittest.TestCase):
             hotkeys.chord_up()  # Ignore any release queued before closing.
             self.assertEqual(user.SetWindowsHookExW.call_count, 2)
             self.assertEqual(hotkeys.toggle.call_count, 2)
+
+    def test_voice_sample_accept_retry_and_resume(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        import voice_samples
+
+        with TemporaryDirectory() as tmp, patch("voice_samples.devices", return_value={}), \
+                patch("voice_samples.sd.query_devices", return_value={"name": "Test"}), \
+                patch("voice_samples.capture", side_effect=[b"retry", b"accepted"]) as capture, \
+                patch("builtins.input", side_effect=["", "r", "e", "Проверь почту.", "", "", "q", "q"]), \
+                patch("builtins.print"):
+            folder = Path(tmp)
+            voice_samples.collect(folder)
+            voice_samples.collect(folder)
+            self.assertEqual(capture.call_count, 2)
+            self.assertEqual((folder / "01.wav").read_bytes(), b"accepted")
+            self.assertEqual((folder / "01.txt").read_text(encoding="utf-8"), "Проверь почту.")
+            self.assertFalse((folder / "02.wav").exists())
 
     def test_dictionary_order_and_boundaries(self):
         from desktop.engine import substitute
@@ -918,6 +1146,104 @@ class DesktopTests(unittest.TestCase):
             if discard:
                 take.discard.set()
             self.assertIsNone(record(None, take, noop, noop, noop, Silence))
+
+    def test_terminal_focus_settles_without_accepting_the_container(self):
+        from unittest.mock import Mock
+
+        from desktop.windows import Destination, Field
+
+        dest = Destination.__new__(Destination)
+        dest.uia = Mock(UIA_EditControlTypeId=50004, UIA_DocumentControlTypeId=50030)
+        dest.automation = Mock()
+        focused = dest.automation.GetFocusedElement
+        expected = (7, 7, None)
+
+        def control(kind=50004, readonly=False, password=False):
+            item = Mock(CurrentControlType=kind, CurrentIsPassword=password,
+                        CurrentIsEnabled=True, CurrentHasKeyboardFocus=True, CurrentProcessId=-1)
+            item.GetCurrentPropertyValue.return_value = readonly
+            item.GetRuntimeId.return_value = (42, 8)
+            return item
+
+        document = control(50030, readonly=True)
+        edit = control()
+        with (
+            patch("desktop.windows.focus", return_value=expected) as focus,
+            patch("desktop.windows.monotonic", return_value=1),
+            patch("desktop.windows.sleep") as sleep,
+        ):
+            focused.side_effect = [document, None, OSError(), edit]
+            self.assertEqual(dest._read(expected, 1.16), Field(expected, (42, 8)))
+            self.assertEqual(sleep.call_count, 3)
+            for blocked in (control(password=True), control(readonly=True), control(50000)):
+                focused.reset_mock()
+                focused.side_effect = [blocked, edit]
+                self.assertIsNone(dest._read(expected, 1.16))
+                focused.assert_called_once()
+            focused.side_effect = [document]
+            self.assertIsNone(dest._read(expected, 1))
+            focused.side_effect = [document, edit]
+            focus.side_effect = [expected, (8, 8, None)]
+            self.assertIsNone(dest._read(expected, 1.16))
+
+    def test_busy_clipboard_rechecks_editor_before_pasting_unpolished_draft(self):
+        from unittest.mock import Mock
+
+        from desktop.app import Desktop
+        from desktop.engine import Draft
+        from desktop.windows import Field, Paste
+
+        field = Field((4, 2, None), (1,))
+        for text, changed, busy in (
+            ("The library opens at noon.", False, False),
+            ("Поезд прибудет вечером.", False, False),
+            ("Check the invoice.", True, False),
+            ("Закрой окно.", False, True),
+        ):
+            with (
+                self.subTest(text=text),
+                patch("desktop.app.focus", return_value=field.focus),
+                patch("desktop.windows.focus", return_value=field.focus),
+                patch("desktop.app.modifiers_down", return_value=False),
+                patch("desktop.windows.modifiers_down", return_value=False),
+                patch("desktop.app.monotonic", side_effect=[1, 1.04, 1.21]),
+                patch("desktop.windows.cb") as cb,
+                patch("desktop.windows._snapshot", return_value=[]),
+                patch("desktop.windows._replace") as replace,
+                patch("desktop.windows._paste", return_value=True) as send,
+                patch("desktop.windows.QTimer"),
+            ):
+                import win32gui
+
+                d = Mock(pressed=None, original_focus=field.focus, changed_field=False,
+                         deadline=2, clipboard_deadline=None, paste=Paste(7))
+                d.draft = Draft(text, text, 1, notice="Rewrite rejected")
+                d.undelivered = lambda reason: Desktop.undelivered(d, reason)
+                d.initial.result.return_value = d.final.result.return_value = field
+                cb.GetClipboardOwner.return_value = 7
+                locked = win32gui.error(5, "OpenClipboard", "Access denied")
+                cb.OpenClipboard.side_effect = [locked, locked if busy else None]
+                Desktop.poll(d)
+                d.done.assert_not_called()
+                replace.assert_not_called()
+                d.destination.inspect.return_value.result.return_value = (
+                    Field(field.focus, (2,)) if changed else field
+                )
+                Desktop.poll(d)
+                d.destination.inspect.assert_called_once()
+                if busy:
+                    d.done.assert_not_called()
+                    Desktop.poll(d)
+                if changed or busy:
+                    send.assert_not_called()
+                    replace.assert_not_called()
+                    d.done.assert_called_once_with("Not inserted · Copy from Home")
+                    self.assertIn("Editor changed" if changed else "Clipboard busy", d.draft.history_note)
+                    self.assertIn("Rewrite rejected", d.draft.history_note)
+                else:
+                    send.assert_called_once()
+                    self.assertEqual(replace.call_args.args[0][0][1].decode("utf-16-le"), text + "\0")
+                    self.assertFalse(d.draft.delivery_issue)
 
     def test_new_copy_wins(self):
         from desktop.windows import Paste

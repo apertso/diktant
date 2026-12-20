@@ -5,7 +5,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from ctypes import wintypes as w
 from dataclasses import dataclass
-from time import monotonic
+from time import monotonic, sleep
 
 import comtypes
 import win32api
@@ -222,6 +222,9 @@ class Field:
     runtime_id: tuple
 
 
+_FOCUS_PENDING = object()
+
+
 class Destination:
     """Query UI Automation in a worker, never in the window message loop."""
 
@@ -236,23 +239,37 @@ class Destination:
         self.uia = GetModule("UIAutomationCore.dll")
         self.automation = CreateObject(self.uia.CUIAutomation, interface=self.uia.IUIAutomation)
 
-    def _read(self, expected):
+    def _read(self, expected, deadline):
+        # Electron can briefly expose the containing document while the
+        # terminal textarea acquires focus. Never select a child ourselves.
+        while expected and focus() == expected:
+            result = self._read_once(expected)
+            if result is not _FOCUS_PENDING:
+                return result
+            if monotonic() + 0.02 > deadline:
+                break
+            sleep(0.02)
+        return None
+
+    def _read_once(self, expected):
         try:
-            if not expected or expected != focus():
-                return None
             if not self.automation:
                 self._initialize()
             item = self.automation.GetFocusedElement()
             uia = self.uia
+            if not item:
+                return _FOCUS_PENDING
             if (
-                not item
-                or item.CurrentIsPassword
+                item.CurrentIsPassword
                 or not item.CurrentIsEnabled
-                or not item.CurrentHasKeyboardFocus
                 or item.CurrentProcessId == os.getpid()
             ):
                 return None
             kind = item.CurrentControlType
+            if not item.CurrentHasKeyboardFocus or kind in (
+                uia.UIA_PaneControlTypeId, uia.UIA_WindowControlTypeId
+            ):
+                return _FOCUS_PENDING
             if kind not in (
                 uia.UIA_EditControlTypeId,
                 uia.UIA_DocumentControlTypeId,
@@ -260,30 +277,37 @@ class Destination:
             ):
                 return None
             get = item.GetCurrentPropertyValue
-            writable = get(uia.UIA_ValueIsReadOnlyPropertyId)
-            if writable is True or (kind == uia.UIA_ComboBoxControlTypeId and writable is not False):
-                return None
-            if kind == uia.UIA_DocumentControlTypeId and writable is not False:
+            read_only = get(uia.UIA_ValueIsReadOnlyPropertyId)
+            if kind == uia.UIA_DocumentControlTypeId and read_only is not False:
+                if read_only is True:
+                    return _FOCUS_PENDING
                 # A browser page is also a Document. Require an editable selection.
-                text = item.GetCurrentPattern(uia.UIA_TextPatternId).QueryInterface(
-                    uia.IUIAutomationTextPattern
-                )
+                pattern = item.GetCurrentPattern(uia.UIA_TextPatternId)
+                if not pattern:
+                    return _FOCUS_PENDING
+                text = pattern.QueryInterface(uia.IUIAutomationTextPattern)
                 selection = text.GetSelection()
                 if (
                     not selection.Length
                     or selection.GetElement(0).GetAttributeValue(uia.UIA_IsReadOnlyAttributeId) is not False
                 ):
-                    return None
+                    return _FOCUS_PENDING
+            elif read_only is True or (kind == uia.UIA_ComboBoxControlTypeId and read_only is not False):
+                return None
             identity = tuple(item.GetRuntimeId())
-            if identity and focus() == expected:
+            if not identity:
+                return _FOCUS_PENDING
+            if focus() == expected:
                 return Field(expected, identity)
-        except (comtypes.COMError, OSError, TypeError, ValueError, AttributeError, ImportError):
+        except (comtypes.COMError, OSError):
+            return _FOCUS_PENDING
+        except (TypeError, ValueError, AttributeError, ImportError):
             # Unknown or inaccessible controls always get the recovery path.
             return None
         return None
 
-    def inspect(self):
-        return self.pool.submit(self._read, focus())
+    def inspect(self, expected):
+        return self.pool.submit(self._read, expected, monotonic() + 0.16)
 
     def close(self):
         self.pool.shutdown(wait=False, cancel_futures=True)
@@ -381,18 +405,27 @@ def _replace(formats):
             _put(fmt, data)
 
 
+class ClipboardBusy(Exception):
+    """No clipboard change or keystroke has occurred. Safe to try again."""
+
+
 class Paste:
     def __init__(self, handle):
         self.handle = handle
         self.pending = None
 
     def insert(self, target, text):
-        if self.pending or not target or modifiers_down() or focus() != target.focus:
+        if not target or modifiers_down() or focus() != target.focus:
             return False
+        if self.pending:
+            raise ClipboardBusy
         normalized = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
         payload = (normalized + "\0").encode("utf-16-le")
         try:
             cb.OpenClipboard(self.handle)
+        except win32gui.error as exc:
+            raise ClipboardBusy from exc
+        try:
             try:
                 backup = _snapshot()
                 if focus() != target.focus or modifiers_down():

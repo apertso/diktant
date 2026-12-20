@@ -1,6 +1,29 @@
 # Editor experiments
 
-Use the [benchmark instructions](../README.md#comparing-whole-message-editors) to collect a new run. Keep paired reports in a dated folder. Add a decision entry with the conditions, tradeoffs and unresolved failures. Leave earlier reports intact.
+These are historical results from specific models, prompts and devices, including the [original local trials](2026-12-13.md).
+
+## 19 December 2026 · Windows speech recognition
+
+Use local GigaAM v4 as the sole recognizer. Keep Groq selected for this installation. The [decision record](2026-12-19-recognition.md) separates recognition errors from final message quality, editing outcomes and latency.
+
+## 17 December 2026 · Concise dictation
+
+Use one style for Windows message editing and Android Polish. Let the model read the full transcript, combine restatements and retain independent requests. Keep the existing provider choices, 940 ms Groq cutoff and original draft. An indirect question can lose a redundant negative alternative when its question marker survives. Substantial cuts also need evidence that details survived across the draft.
+
+The [22 regression cases](../concise.json) include 12 edits and 10 controls. Each Windows run used seed 42, one pass and 320 ms of simulated recognition. Stop times exclude insertion. Compare against the prompts and checks from `6bad53f` with the same scorer. The first run used the selected prompts. The final run tightened checks for lost sentences, indirect requests and polite wording. Some runs overlapped with build or test work. The results describe these examples and machine conditions. Both prompts and checks were tuned during the study.
+
+| Run | Corrected | Preserved | Missed | Unexpected | Rejected | Timeout | Median ms | Matches ≤1 s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Groq before](2026-12-17/concise-groq-original.json) | 4 | 10 | 5 | 2 | 1 | 0 | 537 | 14 |
+| [Groq first run](2026-12-17/concise-groq-selected.json) | 11 | 10 | 0 | 0 | 1 | 0 | 543 | 21 |
+| [Groq final checks](2026-12-17/concise-groq-final.json) | 10 | 9 | 1 | 0 | 1 | 1 | 593 | 19 |
+| [On-device before](2026-12-17/concise-local-original.json) | 3 | 10 | 5 | 3 | 1 | 0 | 2002 | 0 |
+| [On-device first run](2026-12-17/concise-local-selected.json) | 6 | 9 | 2 | 3 | 2 | 0 | 2239 | 0 |
+| [On-device final checks](2026-12-17/concise-local-final.json) | 6 | 9 | 2 | 3 | 2 | 0 | 2878 | 0 |
+
+Groq improved on fragmented requests and redundant introductions. It still rejected a valid Russian restatement as missing details. One clean question timed out in the final run. On-device editing improved at shortening introductions. It sometimes retained redundant clauses or changed the formality of Russian text. A rejected edit to a quoted heading left the original intact. The on-device path exceeded the one-second target.
+
+Separate runs during tuning covered [local self-corrections](2026-12-17/revisions-local-selected.json) with nine corrections and eight controls preserved, [Groq self-corrections](2026-12-17/revisions-groq-selected.json) with seven corrections, eight controls preserved and two rejected time changes, and [Groq audit cases](2026-12-17/audit-groq-selected.json) with six corrections, five controls preserved and one rejection. None timed out. In ten additional drafts before the last validation changes, both editors kept four clean messages. Groq corrected three and missed three. Local editing corrected two, missed one and produced three other wordings. One changed who was supposed to ask a question. The new validation rejected that change in a follow-up check.
 
 ## 15 December 2026 · Reviewing late Groq replies on Windows
 

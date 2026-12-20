@@ -16,13 +16,9 @@ LIMIT = 300 * FRAMES_PER_SECOND
 # seconds split spoken amounts and technology names in the audio fixtures.
 MAX_SEGMENT = 15 * FRAMES_PER_SECOND // 2
 REVISION = "a4c476374f33b39f014838dc0e7fb2232e4700d0"
-RECOGNIZERS = {
-    "gigaam": ("gigaam-v4-e2e-rnnt", REVISION),
-    "parakeet": ("nemo-parakeet-tdt-0.6b-v3", "36f28a2de19134f6ff12d6fe9da639041b92ae7f"),
-}
 
 
-def load_asr(download=False, *, recognizer="gigaam"):
+def load_asr(download=False):
     if not download:
         os.environ["HF_HUB_OFFLINE"] = "1"
     import onnx_asr
@@ -31,9 +27,8 @@ def load_asr(download=False, *, recognizer="gigaam"):
     options = rt.SessionOptions()
     options.intra_op_num_threads = 3
     options.add_session_config_entry("session.intra_op.allow_spinning", "0")
-    model_name, revision = RECOGNIZERS[recognizer]
     model = onnx_asr.load_model(
-        model_name, revision=revision, quantization="int8",
+        "gigaam-v4-e2e-rnnt", revision=REVISION, quantization="int8",
         providers=["CPUExecutionProvider"], sess_options=options,
     )
     model.recognize(np.zeros(RATE, dtype=np.float32))

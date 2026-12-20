@@ -18,7 +18,7 @@ def echo(text):
 class BenchmarkTests(unittest.TestCase):
     def test_suites_are_disjoint_and_include_controls_and_edits(self):
         seen = set()
-        for name in ("development", "holdout", "audit"):
+        for name in ("development", "holdout", "audit", "concise"):
             goals = set()
             for case in bench.cases(name):
                 source = case["input"]
@@ -37,6 +37,19 @@ class BenchmarkTests(unittest.TestCase):
             self.assertEqual(bench.outcome("Hi", "Hi", "Hi", issue), expected)
         self.assertEqual(bench.outcome("Hi", "Hi", "Hi!", ""), "unexpected")
         self.assertEqual(bench.outcome("Hi", "Hi!", "Hi!", ""), "corrected")
+
+    def test_alternatives_only_count_for_accepted_corrections(self):
+        case = {"id": "en-alt", "input": "Check it. Check it.", "expected": "Check it.", "alternatives": ["Check it!"]}
+
+        def alternative(text):
+            return dict(echo(text), result="Check it!")
+
+        trial, = bench.trials([case], alternative, 1, 42)
+        self.assertEqual(trial["outcome"], "corrected")
+        for draft, issue, status in [(case["expected"], "", "unexpected"),
+                                     (case["input"], "Rewrite rejected", "rejected"),
+                                     (case["input"], "Groq timed out", "timeout")]:
+            self.assertEqual(bench.outcome(draft, case["expected"], "Check it!", issue, case["alternatives"]), status)
 
     def test_echo_cannot_score_corrections_and_order_is_reproducible(self):
         cases = bench.cases("development")

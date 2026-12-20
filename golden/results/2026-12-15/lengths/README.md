@@ -67,4 +67,4 @@ The warmed [local subset](local.jsonl) used the Windows selection policy on six 
 
 Keep the current production instructions and one-second target. For a late result, test keeping the draft immediately available and offering the checked suggestion for manual review without automatically overwriting inserted text. Replaying the same diagnostic timings with a 1,440 ms review window would recover nine fixes and five controls beyond the 940 ms result. Separately test correction metadata and mixed-language validation against new examples of both genuine retractions and unintended deletions.
 
-[Reproduction instructions](../../../README.md#dictation-length-and-prompt-comparisons) · [Benchmark](../../../../benchmark_lengths.py) · [Multi-error cases](../../../dense.json)
+[Benchmark](../../../../benchmark_lengths.py) · [Multi-error cases](../../../dense.json)

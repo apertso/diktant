@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 import groq_editor
 from cloud_keys import CloudError
 
+from . import recordings
 from .art import GREEN, INK, MUTED, EmptyArt, icon, landscape, logo
 from .controls import FIELD_WIDTH, ActionMenu, Combo, Divider, RowText, Switch
 from .windows import KEYS
@@ -552,12 +553,19 @@ class Home(QWidget):
         self.entries.insert(0, entry)
         self.listing.insertWidget(0, self.history_row(entry))
         if len(self.entries) > 40:
-            self.remove_entry(40)
+            self.remove_entry(40, delete_recording=False)
         self.update_history()
         self.list_panel.findChild(QScrollArea).verticalScrollBar().setValue(0)
 
-    def remove_entry(self, index):
-        _, draft = self.entries.pop(index)
+    def remove_entry(self, index, *, delete_recording=True):
+        _, draft = self.entries[index]
+        if delete_recording and draft.recording:
+            try:
+                draft.recording.unlink(missing_ok=True)
+            except OSError:
+                self.flash("Couldn’t delete recording")
+                return
+        self.entries.pop(index)
         draft.cancel_review()
         row = self.listing.takeAt(index).widget()
         row.hide()
@@ -565,24 +573,42 @@ class Home(QWidget):
 
     def clear_entries(self):
         menu = ActionMenu(self)
-        action = menu.addAction(icon("trash", MUTED), "Delete all dictations from this session")
+        prompt = "Delete this session’s dictations and recordings" if any(
+            draft.recording for _, draft in self.entries
+        ) else "Delete all dictations from this session"
+        action = menu.addAction(icon("trash", MUTED), prompt)
         if show_actions(menu, self.clear) == action:
-            while self.entries:
-                self.remove_entry(0)
+            for index in reversed(range(len(self.entries))):
+                self.remove_entry(index)
             self.update_history()
 
     def copy(self, text):
         QApplication.clipboard().setText(text)
         self.flash("Copied")
 
+    def open_recordings(self):
+        self.recordings_warning.hide()
+        try:
+            if QDesktopServices.openUrl(QUrl.fromLocalFile(str(recordings.folder()))):
+                return
+        except OSError:
+            pass
+        self.recordings_warning.show()
+
     def options(self, entry, anchor):
         menu = ActionMenu(self)
         copy = menu.addAction(icon("copy", MUTED), "Copy original")
+        path = entry[1].available_recording
+        audio = menu.addAction(icon("wave", MUTED), "Open recording") if path else None
         menu.addSeparator()
-        delete = menu.addAction(icon("trash", MUTED), "Delete dictation")
+        prompt = "Delete dictation and recording" if path else "Delete dictation"
+        delete = menu.addAction(icon("trash", MUTED), prompt)
         action = show_actions(menu, anchor)
         if action == copy:
             self.copy(entry[1].original)
+        if audio and action == audio:
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+                self.flash("Couldn’t open recording")
         if action == delete and entry in self.entries:
             self.remove_entry(self.entries.index(entry))
             self.update_history()
@@ -747,9 +773,10 @@ class Home(QWidget):
             QSize(18, 18), self.devicePixelRatioF()))
         self.privacy_text.setText("Groq · Cloud" if cloud else "On-device")
         self.cleanup_help.setText({
-            "Polished": "After Stop, Ollama uses Gemma 4 for both languages and LFM3 for likely Russian "
-                        "self-corrections. This can take a few seconds.",
-            "Groq (cloud)": "Groq edits text with Qwen 3.8 27B. Audio stays here. Diktant aims for one second. "
+            "Polished": "Ollama makes your message more concise with Gemma 4 in both languages and LFM3 "
+                        "for likely Russian self-corrections. This can take a few seconds.",
+            "Groq (cloud)": "Groq receives the transcript for editing with Qwen 3.8 27B. "
+                            "Diktant aims for one second. "
                             "Review late edits in Recent dictations. API charges may apply.",
         }[mode])
         self.groq_settings.setVisible(cloud)
@@ -796,6 +823,19 @@ class Home(QWidget):
         )
         pane.addWidget(Divider())
 
+        self.save_recordings = Switch("Save recordings", options.get("saveRecordings", False))
+        storage = setting(
+            "Save recordings",
+            "Keep the last 40 WAV files on this PC after you quit. Turning this off keeps existing files.",
+            self.save_recordings,
+        )
+        open_folder = button("Open recordings folder", "wave", self.open_recordings, color=GREEN)
+        storage.addWidget(open_folder, 0, Qt.AlignLeft)
+        self.recordings_warning = wrapped("Couldn’t open recordings folder.", 13, "#97432f")
+        self.recordings_warning.hide()
+        storage.addWidget(self.recordings_warning)
+        pane.addWidget(Divider())
+
         self.groq_settings = CloudSettings(groq_editor.keys, "https://console.groq.com/keys")
         self.cleanup = Combo([], "", "Text cleanup")
         for mode, title in CLEANUP_MODES.items():
@@ -828,6 +868,7 @@ class Home(QWidget):
             combo.activated.connect(lambda _: self.changed.emit())
         self.bar.toggled.connect(self.changed)
         self.prepare.toggled.connect(self.changed)
+        self.save_recordings.toggled.connect(self.changed)
         actions = box(horizontal=True, margins=(0, 12, 0, 4))
         actions.addWidget(label("Closing the window keeps Diktant in the tray.", 13, MUTED))
         actions.addStretch()

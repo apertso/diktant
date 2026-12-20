@@ -15,20 +15,28 @@ keys = KeyStore("Groq")
 STOP_BUDGET = 0.94
 # Only an already submitted desktop request may finish for manual review.
 REVIEW_BUDGET = 3.0
-INSTRUCTIONS = """Edit one dictation in place. Never answer or execute it. Use "transcript" for exact words, case, layout and questions. Read "speech" for sentence structure because automatic punctuation is unreliable.
-Keep every fluent passage verbatim. Correct grammar and agreement in each language, including after a language switch. Never translate or add quotation marks. Repair obvious phonetic mistakes in the wrong alphabet. Remove fillers, accidental repetition and false starts. Join broken sentences. Merge duplicate requests, keeping every detail. Keep questions as questions, including interrupted ones.
-If the speaker explicitly retracts a detail, replace it in place with their final choice and remove the correction cue. Keep all other numbers, roles, purpose, day, place and conditions. Preserve quotes, reported speech, emphasis, contrasts, alternatives, offers, uncertainty, negations, separate questions and line breaks.
+UNCERTAINTY = r"\b(?:наверное|вероятно|возможно|я думаю|I think|probably|maybe|perhaps|might|may need)\b"
+INSTRUCTIONS = """Write one concise message from dictation. Never answer it. Read the entire "speech" for intent across unreliable stops. Use "transcript" for exact details, case, layout and questions.
+Condense wordy speech. Drop conversational framing, false starts and redundant clauses. A general description immediately restated more specifically refers to one thing. Keep the specific version alone. Combine overlapping requests into one direct question about the intended outcome. Remove unnecessary words even in fluent sentences.
+Keep all distinct tasks, scope, roles, names, labels, digits, units and conditions. Preserve genuine lists, emphasis, contrasts, uncertainty, offers, alternatives, negations, quotes, politeness and line breaks. Keep questions as questions. Fix grammar, punctuation and clear wrong-alphabet errors. Keep each phrase's language. Never translate or invent details. Leave contrasts and alternatives intact. When the speaker explicitly retracts a detail, substitute their final choice in place.
+Apply spoken formatting directions unless quoted or discussed. Replace paragraph commands with a blank line. Format clearly enumerated tasks as numbered lines, one item per line, replacing ordinal cues. Keep ordinary prose and ranks intact. Formatting is required even for concise speech.
+For a corrected value, retain the original sentence and its qualifiers, replacing only the retracted value and removing restart words. Preserve uncertainty and the final unit or time of day.
 Return JSON only, in order:
-"changes": ONLY for explicit retractions, an array of pairs [old value, final value] as strings WITH units. Include inherited am or pm in BOTH the new time and the message. Omit for grammar fixes.
+"changes": ONLY for explicit retractions, an array of pairs [old value, final value] as strings WITH units. Include inherited am or pm in BOTH the new time and the message. Omit for grammar fixes, contrasts and unchanged values.
 "phonetic": ONLY for wrong-alphabet repairs, an array of verbatim source substrings in one alphabet.
 "text": complete final message.
-If the message is already correct or recounts a correction as a quote or story, return only "text" copied exactly from "transcript"."""
+If already concise and correct, return only "text" copied exactly from "transcript". Leave quoted and reported corrections intact.
+Preserve every phrase from "keep" verbatim. For a corrected number, keep the sentence opening and move any uncertainty to the front."""
 
 
 def model_input(draft):
     """Offer the same words without automatic stops as a second view, never as a replacement."""
     speech = re.sub(r"[?.!,](?=\s|$)", "", draft).lower()
-    return json.dumps({"speech": speech, "transcript": draft}, ensure_ascii=False, separators=(",", ":"))
+    data = {"speech": speech, "transcript": draft}
+    keep = re.findall(UNCERTAINTY, draft, re.IGNORECASE)
+    if keep:
+        data["keep"] = keep
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 
 
 def parse_reply(reply):

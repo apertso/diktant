@@ -21,7 +21,7 @@ PASS = {"corrected", "preserved"}
 OUTCOMES = ("corrected", "preserved", "missed", "unexpected", "rejected", "timeout", "error")
 
 
-def outcome(draft, expected, result, issue):
+def outcome(draft, expected, result, issue, alternatives=()):
     """Score only accepted replies. Fallback can be textually correct by accident."""
     if issue:
         if "timed out" in issue:
@@ -29,7 +29,7 @@ def outcome(draft, expected, result, issue):
         return "rejected" if "rejected" in issue else "error"
     if result == draft:
         return "preserved" if draft == expected else "missed"
-    return "corrected" if result == expected else "unexpected"
+    return "corrected" if result == expected or (draft != expected and result in alternatives) else "unexpected"
 
 
 def application(editor, recognition_ms):
@@ -73,7 +73,8 @@ def trials(rows, edit, repeat, seed):
         rng.shuffle(order)
         for case in order:
             reply = edit(case["input"])
-            status = outcome(reply["draft"], case["expected"], reply["result"], reply["issue"])
+            status = outcome(reply["draft"], case["expected"], reply["result"], reply["issue"],
+                             case.get("alternatives", ()))
             yield dict(id=case["id"], iteration=iteration, outcome=status, **reply)
 
 
@@ -178,7 +179,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--editor", choices=["local", *EDITORS, "groq", "gemini"], default="local",
                         help="local uses the app router. groq and gemini send synthetic text to that provider.")
-    parser.add_argument("--suite", choices=["development", "holdout", "audit", "revisions"], default="development")
+    parser.add_argument("--suite", choices=["development", "holdout", "audit", "revisions", "concise"],
+                        default="development")
     parser.add_argument("--label", default="", help="Brief description of the change under test")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--seed", type=int, default=42)

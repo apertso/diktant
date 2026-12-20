@@ -1,0 +1,78 @@
+[
+  {
+    "id": "en-supplies",
+    "input": "Could you please check all the things we ordered, all the paint samples we ordered for the studio? And. See if they arrived undamaged or not.",
+    "expected": "Could you please check whether all the paint samples we ordered for the studio arrived undamaged?",
+    "alternatives": ["Could you please check if all the paint samples we ordered for the studio arrived undamaged?", "Could you please check all the paint samples we ordered for the studio and see if they arrived undamaged?"]
+  },
+  {
+    "id": "en-keys",
+    "input": "I wanted to ask you if you could please send me the spare keys before Friday?",
+    "expected": "Could you please send me the spare keys before Friday?",
+    "alternatives": ["Can you please send me the spare keys before Friday?"]
+  },
+  {
+    "id": "en-ticket",
+    "input": "Can you find out whether or not the train ticket includes breakfast?",
+    "expected": "Can you find out whether the train ticket includes breakfast?",
+    "alternatives": ["Can you find out if the train ticket includes breakfast?", "Can you check whether the train ticket includes breakfast?", "Can you check if the train ticket includes breakfast?"]
+  },
+  {
+    "id": "en-windows",
+    "input": "Please check the windows. The upstairs windows. Before you leave.",
+    "expected": "Please check the upstairs windows before you leave."
+  },
+  {
+    "id": "en-lease",
+    "input": "Can you send the lease? I mean, can you send the signed lease to the owner by noon?",
+    "expected": "Can you send the signed lease to the owner by noon?"
+  },
+  {"id":"en-do-not","input":"Please check whether the printer is offline. Do not restart it.","expected":"Please check whether the printer is offline. Do not restart it."},
+  {"id":"en-two","input":"Check the freezer and the fridge before you leave.","expected":"Check the freezer and the fridge before you leave."},
+  {"id":"en-quote","input":"Keep the heading “Ready or not?” exactly as written.","expected":"Keep the heading “Ready or not?” exactly as written."},
+  {"id":"en-choice","input":"Should we order red fabric or blue fabric?","expected":"Should we order red fabric or blue fabric?"},
+  {
+    "id": "ru-trips",
+    "input": "Можешь посмотреть все эти, все поездки за июнь? И. Проверить, правильно ли они оплачены или нет.",
+    "expected": "Можешь проверить, правильно ли оплачены все поездки за июнь?",
+    "alternatives": ["Можешь посмотреть все поездки за июнь и проверить, правильно ли они оплачены?", "Можешь посмотреть все поездки за июнь и проверить, правильно ли они оплачены или нет?"]
+  },
+  {
+    "id": "ru-piano",
+    "input": "Я хотел бы у тебя спросить, можешь ли ты прислать расписание занятий по фортепиано?",
+    "expected": "Можешь прислать расписание занятий по фортепиано?",
+    "alternatives": ["Можешь ли ты прислать расписание занятий по фортепиано?"]
+  },
+  {
+    "id": "ru-shed",
+    "input": "Уточни, пожалуйста, открыта ли мастерская в субботу или нет.",
+    "expected": "Уточни, пожалуйста, открыта ли мастерская в субботу."
+  },
+  {
+    "id": "ru-posters",
+    "input": "Распечатай афиши. Афиши для концерта. В двух экземплярах.",
+    "expected": "Распечатай афиши для концерта в двух экземплярах."
+  },
+  {
+    "id": "ru-seeds",
+    "input": "Ты можешь заказать семена? Я имею в виду, можешь заказать семена базилика для теплицы?",
+    "expected": "Ты можешь заказать семена базилика для теплицы?",
+    "alternatives": ["Можешь заказать семена базилика для теплицы?"]
+  },
+  {"id":"ru-not","input":"Уточни, не перенесли ли соревнования на вторник.","expected":"Уточни, не перенесли ли соревнования на вторник."},
+  {"id":"ru-both","input":"Нужно проверить и старый счётчик, и новый счётчик.","expected":"Нужно проверить и старый счётчик, и новый счётчик."},
+  {"id":"ru-uncertain","input":"Я думаю, нам пока не стоит менять маршрут.","expected":"Я думаю, нам пока не стоит менять маршрут."},
+  {"id":"ru-emphasis","input":"Это очень, очень срочно.","expected":"Это очень, очень срочно."},
+  {
+    "id": "mix-folder",
+    "input": "Проверь, пожалуйста, все эти, все фотографии в папке Winter Camp. И. Скажи, какие из них размыты.",
+    "expected": "Проверь, пожалуйста, все фотографии в папке Winter Camp и скажи, какие из них размыты."
+  },
+  {
+    "id": "mix-menu",
+    "input": "Можешь открыть раздел. Раздел Account Settings. И показать мне список устройств?",
+    "expected": "Можешь открыть раздел Account Settings и показать мне список устройств?"
+  },
+  {"id":"mix-either","input":"Оставить режим Sleep или выбрать режим Travel?","expected":"Оставить режим Sleep или выбрать режим Travel?"},
+  {"id":"mix-sequence","input":"Сначала проверь Billing, затем открой Usage.","expected":"Сначала проверь Billing, затем открой Usage."}
+]

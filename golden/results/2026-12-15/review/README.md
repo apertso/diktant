@@ -42,4 +42,4 @@ Prompt comparisons used one live request per case and variant over a reused HTTP
 
 The desktop presents only changed, checked replies, with dictionary substitutions applied. **Copy suggestion** is manual. The delivered text and the recognizer's original stay available until the history entry is removed or the app quits.
 
-[How to reproduce](../../../README.md#dictation-length-and-prompt-comparisons) · [Benchmark](../../../../benchmark_lengths.py) · [Groq instructions](../../../../groq_editor.py)
+[Benchmark](../../../../benchmark_lengths.py) · [Groq instructions](../../../../groq_editor.py)

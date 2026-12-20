@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Capsule finishes</title>
+<style>
+  * { box-sizing:border-box }
+  body { margin:0; background:#e9edef; font:12px "Segoe UI",sans-serif; color:#5b686f }
+  main { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:0 12px; padding:10px 12px;
+         min-height:100svh; grid-auto-rows:minmax(32px,1fr) }
+  article { display:grid; grid-template-columns:32px repeat(3,minmax(0,1fr)); align-items:stretch }
+  span,div { display:grid; place-items:center }
+  span { font-variant-numeric:tabular-nums; background:#fff }
+  div { background:#fff }
+  div+div { background:#50575b }
+  div+div+div { background:#16181b }
+  b { display:block; box-sizing:content-box; width:38px; height:5px;
+      border:1px solid; border-color:var(--rim); border-radius:3.5px;
+      background:var(--fill); background-clip:padding-box;
+      box-shadow:var(--shadow); opacity:var(--strength) }
+  @media(min-width:1200px){
+    article:nth-child(-n+5) { border-radius:9px 9px 0 0; overflow:hidden }
+    article:nth-last-child(-n+5) { border-radius:0 0 9px 9px; overflow:hidden }
+  }
+  @media(max-width:1199px){ main {grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:38px} }
+  @media(max-width:950px){ main {grid-template-columns:repeat(3,minmax(0,1fr))} }
+  @media(max-width:709px){ main {grid-template-columns:repeat(2,minmax(0,1fr));padding:6px;column-gap:6px} }
+  @media(max-width:455px){ main {grid-template-columns:1fr;grid-auto-rows:44px} }
+</style>
+<main></main>
+<script>
+  const white = n => 'rgb(255 255 255 / '+n+'%)';
+  const black = n => 'rgb(0 0 0 / '+n+'%)';
+  const gray = n => 'rgb(80 87 91 / '+n+'%)';
+  const clear='transparent';
+  const across = (...c) => 'linear-gradient(90deg,'+c.join(',')+')';
+  const down = (...c) => 'linear-gradient('+c.join(',')+')';
+  const bevel = (top,bottom) => top+' color-mix(in srgb,'+top+','+bottom+') '+bottom;
+  const shade = n => '0 1px 2px '+black(n);
+  const glint = n => '0 0 1px '+white(n);
+  const finishes = [
+    [gray(28), white(18), shade(20)],
+    [white(18), black(21), glint(36)],
+    [clear, white(26), '0 0 1px .5px '+black(32)],
+    [clear, black(27), '0 0 1px .5px '+white(38)],
+    [gray(13), bevel(white(29),black(27))],
+    [gray(13), bevel(black(22),white(28))],
+    [down(white(24),white(4)+' 42%',black(15))+','+gray(14), bevel(white(36),black(21))],
+    [down(black(16),clear+' 53%',white(19))+','+gray(19), bevel(black(23),white(29))],
+    [down(white(9),clear), bevel(white(38),black(12)), shade(28)],
+    [down(black(8),clear), bevel(black(25),white(17)), glint(36)],
+    [down(black(11),white(34)+' 50%',black(11)), black(12), shade(13)],
+    [down(white(15),black(24)+' 50%',white(15)), white(9), glint(18)],
+    [down(clear,black(24)+' 50%',clear)+','+gray(10), bevel(white(22),white(14))],
+    [down(clear,white(35)+' 50%',clear)+','+gray(12), bevel(black(14),black(19))],
+    [across(black(7),black(26),black(7)), white(21), glint(23)],
+    [across(white(6),white(32),white(6)), black(16), shade(17)],
+    [across(white(29),clear+' 28% 72%',white(29))+','+gray(23), white(10), shade(21)],
+    [across(black(25),clear+' 30% 70%',black(25))+','+white(12), white(10)],
+    [across(white(25),clear+' 50%',black(18))+','+gray(20), white(11), shade(14)],
+    [across(black(17),white(18)+' 30%',clear+' 58%',black(14))+','+gray(14), bevel(white(19),black(14))]
+  ];
+  const grid = document.querySelector('main');
+  for (const [fill, rim, shadow='none'] of finishes) {
+    for (const strength of [.4,.55,.7,.85,1]) {
+      const card = document.createElement('article');
+      card.style.setProperty('--strength', strength);
+      card.style.setProperty('--fill', fill);
+      card.style.setProperty('--rim', rim);
+      card.style.setProperty('--shadow', shadow);
+      const number = document.createElement('span');
+      number.textContent = String(grid.childElementCount + 1).padStart(2,'0');
+      card.append(number);
+      for (let i=0; i<3; i++) {
+        const surface = document.createElement('div');
+        surface.append(document.createElement('b'));
+        card.append(surface);
+      }
+      grid.append(card);
+    }
+  }
+</script>
+</html>

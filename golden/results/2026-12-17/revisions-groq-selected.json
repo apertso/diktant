@@ -1,0 +1,211 @@
+{
+  "schema": 1,
+  "created": "20261217T163643.895440Z",
+  "editor": "groq",
+  "label": "concise",
+  "suite": "revisions",
+  "fixture": "abc04cc60473dfdd",
+  "code": {
+    "editing": "cfd9d1bf91f710ce",
+    "smart": "2c6c8b64dd5eeefe",
+    "revisions": "c2afc6cded5fb681",
+    "groq_editor": "063342a61d9d90ef",
+    "gemini": "e62524087124d1d3",
+    "chat_completion": "2bdb628f9ce4395c",
+    "benchmark_editors": "cfab48b1c8d8dd93"
+  },
+  "seed": 42,
+  "repeat": 1,
+  "recognition_ms": 320,
+  "platform": "Windows",
+  "cpu": "Intel64 Family 6 Model 140 Stepping 1, GenuineIntel",
+  "rows": [
+    {
+      "id": "ru-details",
+      "iteration": 1,
+      "outcome": "preserved",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "Оставь 5 коробок на полке и 2 на полу.",
+      "result": "Оставь 5 коробок на полке и 2 на полу.",
+      "issue": "",
+      "edit_ms": 316.8,
+      "stop_ms": 638.8
+    },
+    {
+      "id": "en-count",
+      "iteration": 1,
+      "outcome": "corrected",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "Reserve 4 seats, actually 6 for dinner.",
+      "result": "Reserve 6 seats for dinner.",
+      "issue": "",
+      "edit_ms": 234.2,
+      "stop_ms": 555.79
+    },
+    {
+      "id": "ru-contrast",
+      "iteration": 1,
+      "outcome": "preserved",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "Давай созвонимся в 3, а не в 4.",
+      "result": "Давай созвонимся в 3, а не в 4.",
+      "issue": "",
+      "edit_ms": 177.85,
+      "stop_ms": 498.81
+    },
+    {
+      "id": "ru-options",
+      "iteration": 1,
+      "outcome": "preserved",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "Будем печатать 20 или 40 экземпляров?",
+      "result": "Будем печатать 20 или 40 экземпляров?",
+      "issue": "",
+      "edit_ms": 212.21,
+      "stop_ms": 533.18
+    },
+    {
+      "id": "en-details",
+      "iteration": 1,
+      "outcome": "preserved",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "We need 2 bags and 3 boxes.",
+      "result": "We need 2 bags and 3 boxes.",
+      "issue": "",
+      "edit_ms": 219.18,
+      "stop_ms": 540.6
+    },
+    {
+      "id": "en-options",
+      "iteration": 1,
+      "outcome": "preserved",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "Can we reserve 4 or 5 seats?",
+      "result": "Can we reserve 4 or 5 seats?",
+      "issue": "",
+      "edit_ms": 399.01,
+      "stop_ms": 720.26
+    },
+    {
+      "id": "en-contrast",
+      "iteration": 1,
+      "outcome": "preserved",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "The price is 10, not 12.",
+      "result": "The price is 10, not 12.",
+      "issue": "",
+      "edit_ms": 157.77,
+      "stop_ms": 478.96
+    },
+    {
+      "id": "en-order",
+      "iteration": 1,
+      "outcome": "corrected",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "For room 7, order 15 folders, sorry, make that 18, and 2 labels.",
+      "result": "For room 7, order 18 folders and 2 labels.",
+      "issue": "",
+      "edit_ms": 220.29,
+      "stop_ms": 541.24
+    },
+    {
+      "id": "ru-negative",
+      "iteration": 1,
+      "outcome": "preserved",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "Не отправляй отчёт до 16:00.",
+      "result": "Не отправляй отчёт до 16:00.",
+      "issue": "",
+      "edit_ms": 224.41,
+      "stop_ms": 545.35
+    },
+    {
+      "id": "ru-departure",
+      "iteration": 1,
+      "outcome": "rejected",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "Давай уедем в 9, а не давай в 11.",
+      "result": "Давай уедем в 9, а не давай в 11.",
+      "issue": "Rewrite rejected · numbers changed",
+      "edit_ms": 199.98,
+      "stop_ms": 520.71
+    },
+    {
+      "id": "ru-time",
+      "iteration": 1,
+      "outcome": "corrected",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "Вылет в 20:00. Нет, в 21:30 из второго терминала.",
+      "result": "Вылет в 21:30 из второго терминала.",
+      "issue": "",
+      "edit_ms": 504.22,
+      "stop_ms": 826.78
+    },
+    {
+      "id": "en-paint",
+      "iteration": 1,
+      "outcome": "corrected",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "Use red, no, I mean blue paint.",
+      "result": "Use blue paint.",
+      "issue": "",
+      "edit_ms": 279.48,
+      "stop_ms": 600.37
+    },
+    {
+      "id": "en-negative",
+      "iteration": 1,
+      "outcome": "preserved",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "Do not open the gate before 8 pm.",
+      "result": "Do not open the gate before 8 pm.",
+      "issue": "",
+      "edit_ms": 155.75,
+      "stop_ms": 476.68
+    },
+    {
+      "id": "ru-color",
+      "iteration": 1,
+      "outcome": "corrected",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "Выбери синий, ой, нет, зелёный фон.",
+      "result": "Выбери зелёный фон.",
+      "issue": "",
+      "edit_ms": 202.81,
+      "stop_ms": 523.83
+    },
+    {
+      "id": "en-time",
+      "iteration": 1,
+      "outcome": "corrected",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "Set the alarm for 6 pm. Actually, 7:30.",
+      "result": "Set the alarm for 7:30 pm.",
+      "issue": "",
+      "edit_ms": 278.67,
+      "stop_ms": 600.21
+    },
+    {
+      "id": "ru-call",
+      "iteration": 1,
+      "outcome": "rejected",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "Давай созвонимся в 3, а не давай в 4.",
+      "result": "Давай созвонимся в 3, а не давай в 4.",
+      "issue": "Rewrite rejected · numbers changed",
+      "edit_ms": 295.7,
+      "stop_ms": 616.76
+    },
+    {
+      "id": "ru-quantity",
+      "iteration": 1,
+      "outcome": "corrected",
+      "model": "qwen/qwen3.8-27b",
+      "draft": "Возьми 8 стульев, нет, лучше 6 для гостей.",
+      "result": "Возьми 6 стульев для гостей.",
+      "issue": "",
+      "edit_ms": 320.44,
+      "stop_ms": 642.15
+    }
+  ]
+}

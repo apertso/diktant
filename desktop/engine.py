@@ -1,9 +1,10 @@
-"""Windows capture and formatting. No audio or history is persisted."""
+"""Windows capture and formatting. Only the desktop can commit a finished take."""
 
 import math
 import re
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 from threading import Event
 from time import perf_counter
 
@@ -120,6 +121,7 @@ class Take:
     stop: Event = field(default_factory=Event)
     discard: Event = field(default_factory=Event)
     stopped_at: float | None = None
+    audio: bytearray | None = field(default=None, repr=False)
 
     def request_stop(self):
         if self.stopped_at is None:
@@ -137,6 +139,16 @@ class Draft:
     edit_summary: str = ""
     review: GroqReview | None = None
     review_terms: dict | None = None
+    delivery_issue: str = ""
+    recording: Path | None = None
+    recording_issue: str = ""
+
+    @property
+    def available_recording(self):
+        try:
+            return self.recording if self.recording and self.recording.is_file() else None
+        except OSError:
+            return None
 
     @property
     def fallback_note(self):
@@ -144,7 +156,8 @@ class Draft:
 
     @property
     def history_note(self):
-        return " · ".join(filter(None, (self.fallback_note, self.edit_summary)))
+        notes = self.delivery_issue, self.recording_issue, self.fallback_note, self.edit_summary
+        return " · ".join(filter(None, notes))
 
     def cancel_review(self):
         if self.review:
@@ -174,6 +187,8 @@ def record(model, take, opened, progress, finishing, stream_factory=sd.RawInputS
             while not take.stop.is_set() and session.count < LIMIT:
                 data, overflow = stream.read(SAMPLES)
                 lost |= overflow
+                if take.audio is not None:
+                    take.audio.extend(data)
                 session.add(bytes(data))
                 if session.count % 2 == 0:
                     samples = np.frombuffer(data, dtype="<i2").astype(np.float32)

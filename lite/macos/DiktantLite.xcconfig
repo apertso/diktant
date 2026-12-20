@@ -1,0 +1,19 @@
+// Base configuration for the macOS application target rooted in lite/macos.
+SDKROOT = macosx
+SUPPORTED_PLATFORMS = macosx
+ARCHS = arm64
+MACOSX_DEPLOYMENT_TARGET = 14.0
+SWIFT_VERSION = 5.0
+
+PRODUCT_NAME = Diktant Lite
+PRODUCT_BUNDLE_IDENTIFIER = app.diktant.lite
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+GENERATE_INFOPLIST_FILE = NO
+INFOPLIST_FILE = Info.plist
+ENABLE_HARDENED_RUNTIME = YES
+CODE_SIGN_ENTITLEMENTS = DiktantLite.entitlements
+
+// The Rust build stages the static core, including RTen, for this configuration.
+RUST_TARGET = aarch64-apple-darwin
+OTHER_LDFLAGS = $(inherited) "$(BUILT_PRODUCTS_DIR)/libdiktant_core.a"

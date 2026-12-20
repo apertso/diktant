@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Capsules</title>
+<style>
+  * { box-sizing:border-box }
+  body { margin:0; background:#e2e6e8; font:12px "Segoe UI",sans-serif }
+  main { display:grid; grid-template-columns:repeat(10,minmax(0,1fr)); gap:1px;
+         min-height:100svh; grid-auto-rows:minmax(66px,1fr) }
+  article { position:relative; background:#fafbfc; display:grid; place-items:center; min-width:0 }
+  span { position:absolute; top:5px; left:8px; color:#747e85; font-variant-numeric:tabular-nums }
+  article svg { position:absolute; width:min(92%,148px); height:100%; overflow:visible }
+  svg { display:block }
+  @media(max-width:1079px){ main {grid-template-columns:repeat(5,minmax(0,1fr));grid-auto-rows:94px} }
+  @media(max-width:590px){ main {grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:78px} }
+  @media(max-width:419px){ main {grid-template-columns:repeat(3,minmax(0,1fr))} }
+</style>
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="slate" x2="0" y2="1">
+      <stop stop-color="#647079"/><stop offset="1" stop-color="#222b33"/>
+    </linearGradient>
+    <linearGradient id="metal" x2="0" y2="1">
+      <stop stop-color="#e6ebef"/><stop offset=".26" stop-color="#bec6ce"/><stop offset=".68" stop-color="#939faa"/><stop offset="1" stop-color="#64707b"/>
+    </linearGradient>
+    <linearGradient id="pearl" x2="0" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#e4e9ec"/>
+    </linearGradient>
+    <linearGradient id="smoke">
+      <stop stop-color="#45545c" stop-opacity="0"/><stop offset=".5" stop-color="#45545c"/><stop offset="1" stop-color="#45545c" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="lagoon">
+      <stop stop-color="#163e47"/><stop offset=".55" stop-color="#1b947a"/><stop offset="1" stop-color="#99e3ad"/>
+    </linearGradient>
+    <linearGradient id="sky">
+      <stop stop-color="#425eed"/><stop offset="1" stop-color="#53daf0"/>
+    </linearGradient>
+    <linearGradient id="iris">
+      <stop stop-color="#5540cb"/><stop offset=".56" stop-color="#a265e3"/><stop offset="1" stop-color="#ec8bb8"/>
+    </linearGradient>
+    <linearGradient id="sunset">
+      <stop stop-color="#cd456d"/><stop offset=".46" stop-color="#f17854"/><stop offset="1" stop-color="#ffc56b"/>
+    </linearGradient>
+    <radialGradient id="sphere" cx=".3" cy=".2" r=".85">
+      <stop stop-color="#d6fff5"/><stop offset=".35" stop-color="#70e0bc"/><stop offset=".8" stop-color="#15927d"/><stop offset="1" stop-color="#115751"/>
+    </radialGradient>
+    <filter id="lift" x="-60%" y="-120%" width="220%" height="380%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="1.2" stdDeviation="1.25" flood-color="#152e3b" flood-opacity=".23"/>
+    </filter>
+  </defs>
+</svg>
+<main></main>
+<script>
+  const ink='#29333c', gray='#65717b', mist='#b6c0c6', green='#256859', mint='#a7f3ce', white='#fff';
+  const grad = id => 'url(#'+id+')';
+  const slate=grad('slate'),pearl=grad('pearl'),lagoon=grad('lagoon'),iris=grad('iris');
+  const rect=(w,h,fill=ink,r=h/2,x=0,y=0,stroke='none',s=1)=>
+    `<rect x="${x-w/2}" y="${y-h/2}" width="${w}" height="${h}" rx="${r}" fill="${fill}" stroke="${stroke}" stroke-width="${s}"/>`;
+  const dot=(r,fill=ink,x=0,y=0,stroke='none',s=1)=>
+    `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" stroke="${stroke}" stroke-width="${s}"/>`;
+  const ring=(r,c=ink,s=1.6,x=0,y=0)=>dot(r,'none',x,y,c,s);
+  const path=(d,c=ink,s=1.65,fill='none')=>
+    `<path d="${d}" stroke="${c}" stroke-width="${s}" fill="${fill}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  const solid=(d,c=ink)=>path(d,'none',0,c);
+  const lift=svg=>'<g filter="url(#lift)">'+svg+'</g>';
+  const group=(svg,t)=>'<g transform="'+t+'">'+svg+'</g>';
+  const pair=svg=>svg+group(svg,'scale(-1 1)');
+  const line=(w,c=ink,h=2)=>rect(w,h,c);
+  const outline=(w,h,c=gray,s=1.3,r=h/2)=>rect(w,h,'none',r,0,0,c,s);
+  const seq=(a,step,draw)=>a.map((v,i)=>draw(v,(i-(a.length-1)/2)*step,i)).join('');
+  const bars=(a,step=4,w=2.3,c=ink,r=w/2)=>seq(a,step,(h,x,i)=>rect(w,h,Array.isArray(c)?c[i]:c,r,x));
+  const dots=(a,step=6,c=ink)=>seq(a,step,(r,x,i)=>dot(r,Array.isArray(c)?c[i]:c,x));
+  const mic=(c=ink,s=1.5)=>path('M-2.6 -4.4a2.6 2.6 0 0 1 5.2 0v5a2.6 2.6 0 0 1-5.2 0ZM-5 0a5 5 0 0 0 10 0M0 5v2.6',c,s);
+  const star=(c=ink)=>solid('M0-7Q.9-.9 7 0Q.9.9 0 7Q-.9.9-7 0Q-.9-.9 0-7',c);
+  const jewel=(c=ink)=>solid('M0-4 4 0 0 4-4 0Z',c);
+  const wave=(c=ink,w=1.75)=>path('M-17 0H-11C-6 0-6-6-3-6S0 6 3 6 6 0 11 0H17',c,w);
+  const handle=(w,h,c=ink)=>lift(rect(w,h,c));
+  const glass=(w,h,r=h/2)=>lift(rect(w,h,pearl,r,0,0,'#c7cfd4',.65));
+  const variants = [
+    // 01–10
+    line(38,gray,1.3),
+    line(20,ink,3.8),
+    rect(31,4,'#909ca4',1),
+    lift(rect(36,6,slate)),
+    glass(37,6),
+    lift(rect(30,6,grad('metal'))),
+    outline(34,5,gray,1.2),
+    line(49,grad('smoke'),3),
+    solid('M-23 0Q0-6 23 0Q0 6-23 0',gray),
+    rect(38,8,'#e1e6e9')+line(27,'#87949e',2.4),
+
+    // 11–20
+    pair(rect(14,3,gray,1.5,9)),
+    pair(rect(11,2,gray,1,11))+dot(2.4),
+    pair(rect(10,1.5,mist,1,12))+ring(3,green,1.7),
+    pair(dot(1.7,gray,13))+line(17,ink,3.4),
+    dots([1.3,1.9,2.4,1.9,1.3],5.5),
+    dots([2.3,2.3,2.3],7,[mist,gray,ink]),
+    dots([1.4,1.4,1.4,1.4,1.4,1.4,1.4],4.6,gray),
+    rect(19,3.5,ink,2,-4.5)+dot(2.3,green,11.5),
+    pair(rect(6,4,mist,2,11))+rect(11,4,green),
+    pair(rect(4,4,gray,1,10))+pair(rect(4,4,gray,1,3.3)),
+
+    // 21–30
+    bars([5,12,5],4,2.5),
+    bars([3.5,8,12,7,3.5],4,2.3,[ink,ink,'#1c9a76',ink,ink]),
+    bars([2,4,9,15,9,4,2],3.7,1.7,gray),
+    bars([2,6,12,5,3,8,5,2],3.5,2,green),
+    bars([6,10,14,10,6],5,3.5,slate),
+    bars([2,3,5,9,6,3,6,10,4,2,2],3.3,1.65),
+    bars([4,7,11,15],4.5,2.7,['#9badb4','#71858c','#466473','#244755'],.6),
+    group(bars([5,10,13,9,5],4,2.2,green),'skewX(-19)'),
+    seq([2,5,8,4,10,6,2],3.6,(h,x)=>rect(2.1,h,ink,.65,x,4-h/2)),
+    pair(rect(7,1.5,gray,.75,13.5))+bars([4,8,12,8,4],3.5,1.8),
+
+    // 31–40
+    wave(),
+    path('M-18 0H-8L-5-3-2 4 1-7 4 3 7 0H18',green,1.6),
+    path('M-16 0Q-12-8-8 0T0 0T8 0T16 0',gray,2),
+    path('M-16 0C-8-1-8-9 0 0S8 1 16 0',green,2)+path('M-16 0C-8 1-8 9 0 0S8-1 16 0','#73bfa8',1.5),
+    path('M-17 0Q-12 0-9-3T-3 0T3 0T9 0T17 0',grad('iris'),2.6),
+    path('M-14 3Q0-8 14 3',ink,2.7),
+    path('M-13-2Q0 7 13-2',gray,2.1)+dot(1.8,green,0,-2.5),
+    path('M-16 0H-8Q-4 0-3-4Q0-11 3-4Q4 0 8 0H16',ink,1.8),
+    path('M-18 0H-10Q-6 0-5-3T0 0T5 3T10 0H18',grad('sky'),2.4),
+    solid('M-20 1C-5 1-7-8 0-3S8 0 20-1C8 0 7 8 0 3S-6 1-20 1',slate),
+
+    // 41–50
+    pair(path('M6-4H11A4 4 0 0 1 11 4H6',gray,1.6))+dot(2.2,green),
+    pair(path('M12-4 16 0 12 4',gray,1.6))+line(13,ink,2.6),
+    pair(path('M9-4 6 0 9 4',ink,2)),
+    pair(path('M7-3H13V3H7',ink,1.7))+jewel(green),
+    pair(path('M6 0H16',gray,1.4))+jewel(),
+    pair(path('M6 0H15',mist,1.6))+group(star(green),'scale(.8)'),
+    pair(path('M5-3 8 0 5 3M9 0H17',ink,1.6))+dot(1.45,green),
+    pair(rect(13,2.2,gray,1.1,10))+rect(2.2,10,green),
+    group(rect(21,3.1,ink)+pair(rect(3.1,3.1,gray,1.55,14.4)),'skewX(-24)'),
+    path('M-14-2H7M-7 2H14',gray,2.3),
+
+    // 51–60
+    lift(line(36,lagoon,4.5)),
+    line(31,grad('sky'),3),
+    lift(line(40,iris,5.5)),
+    outline(36,6,grad('sunset'),2),
+    line(37,ink,5)+rect(8,2,mint,1,10),
+    rect(37,5.5,'#d7e5df')+rect(12,5.5,green,3,-12.5),
+    rect(32,3,grad('smoke'))+dot(3.7,grad('sphere'),0,0,white,.7),
+    pair(rect(10,3,'#a5acc8',1.5,11))+dot(3.2,iris),
+    rect(14,4,'#5546a2',2,-9)+rect(8,4,'#a176d2',2,3.5)+rect(6,4,'#e699b3',2,13),
+    outline(34,7,lagoon,1.2)+line(17,green,1.5),
+
+    // 61–70
+    handle(32,11)+line(16,'#cdd7dc',1.8),
+    handle(35,12,green)+dot(2.5,mint),
+    handle(36,13)+dots([1.5,1.5,1.5],5.4,white),
+    handle(32,14,slate)+bars([3,8,4],3.4,1.75,white),
+    handle(39,16,'#123f37')+bars([3,6,10,6,3],3.5,1.85,mint),
+    handle(42,14)+group(wave(mint,2.2),'scale(.67)'),
+    handle(36,16)+group(mic(white,1.9),'scale(.7)'),
+    handle(34,15,'#2d2850')+group(star('#e4d7ff'),'scale(.72)'),
+    handle(42,13,ink)+dot(3,'#86e9bc',-12)+rect(15,1.8,'#8e9ba8',1,4),
+    handle(34,12,slate)+pair(path('M4 0H11','#adb8be',1.4))+dot(1.8,white),
+
+    // 71–80
+    glass(36,11)+line(17,gray,2),
+    glass(32,13)+dots([1.4,1.4,1.4],5,gray),
+    glass(36,15)+bars([3,6,9,6,3],3,1.6,green),
+    glass(38,17)+group(mic(green,2),'scale(.72)'),
+    lift(rect(32,12,'#dcf2e9',6,0,0,'#8dc3af',.65))+line(13,green,2.5),
+    outline(37,12,gray,1.2)+bars([4,7,4],3,1.55),
+    outline(32,10,mist,1.2)+dot(2.5,green,-10)+rect(12,1.6,mist,1,3.5),
+    lift(rect(30,12,white,3,0,0,'#c7d0d5',.7))+bars([4,4,4,4,4],3.7,1.4,gray),
+    glass(36,13)+rect(22,5,'#d1d9df')+dot(3.8,slate,6),
+    lift(rect(40,14,'#efeaff',7,0,0,'#c1b2ea',.7))+group(wave('#6e52b9',2.5),'scale(.65)'),
+
+    // 81–90
+    lift(dot(4.5,slate)),
+    ring(5,green,2.3),
+    ring(6,gray,1.25)+dot(2.5),
+    lift(dot(6,grad('sphere'))),
+    mic(ink,1.9),
+    lift(dot(10.2,green))+group(mic(mint,1.9),'scale(.8)'),
+    glass(21,21,5.6)+group(mic(green,1.9),'scale(.85)'),
+    lift(rect(19,19,'#105b48',5.3))+bars([3,8,12,7,3],2.65,1.75,mint),
+    lift(dot(10,white,0,0,'#c9d4db',.75))+bars([4,10,6],3.5,2.1,ink),
+    ring(8.7,iris,1.8)+group(star('#6a51ae'),'scale(.8)'),
+
+    // 91–100
+    solid('M-21 0C-13 0-15-8-6-8H6C15-8 13 0 21 0',ink)+rect(10,1.5,white,1,0,-3.6),
+    solid('M-20 0Q0-12 20 0',gray),
+    solid('M-15 0V-3Q-15-8-10-8H10Q15-8 15-3V0',green)+dot(1.7,mint,0,-3.8),
+    solid('M-14 0A14 10 0 0 1 14 0',slate)+group(bars([3,6,3],3.2,1.55,white),'translate(0 -4.5)'),
+    path('M-18 0Q-13 0-11-4T-5-8H5Q9-8 11-4T18 0','#9faeb7',1,pearl)+rect(10,1.8,gray,1,0,-3.6),
+    solid('M-22 0-17-5Q-16-6-13-6H13Q16-6 17-5L22 0',slate),
+    path('M-17-1H-10Q-7-1-5-4T0-7T5-4T10-1H17',green,2),
+    solid('M-13 0A13 13 0 0 1 13 0',green)+group(mic(mint,2.25),'translate(0 -5.8) scale(.58)'),
+    solid('M-22 0Q-19-4-12-4H12Q19-4 22 0',iris),
+    solid('M-24 0C-12 0-13-12 0-12S12 0 24 0',ink)+group(bars([2,5,8,5,2],3.1,1.65,mint),'translate(0 -5.3)')
+  ];
+  document.querySelector('main').innerHTML=variants.map((svg,i)=>
+    `<article><span>${String(i+1).padStart(2,'0')}</span><svg aria-hidden="true" viewBox="-36 ${i<90?-18:-36} 72 36" preserveAspectRatio="xMid${i<90?'YMid':'YMax'} meet">${svg}</svg></article>`
+  ).join('');
+</script>
+</html>

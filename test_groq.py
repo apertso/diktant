@@ -13,6 +13,48 @@ from smart import GroqReview, check_groq_reply, polish_message
 
 
 class GroqReviewTests(unittest.TestCase):
+    def test_only_matching_list_markers_are_formatting(self):
+        for raw, formatted in [
+            ("First pack 4 cups, second pack 2 plates and third close the box.",
+             "1. Pack 4 cups.\n2. Pack 2 plates.\n3. Close the box."),
+            ("Во-первых, купи 4 груши. Во-вторых, испеки 2 пирога.",
+             "1. Купи 4 груши.\n2. Испеки 2 пирога."),
+        ]:
+            self.assertEqual(check_groq_reply(raw, formatted), (formatted, ""))
+            for unsafe in (formatted.replace("4", "5"), formatted.replace("2.", "8."),
+                           formatted.split("\n", 1)[1], formatted.replace("2 ", "3 ")):
+                self.assertEqual(check_groq_reply(raw, unsafe), (raw, "numbers changed"))
+
+    def test_uncertainty_is_visible_to_the_editor_and_still_checked(self):
+        for raw, marker, final in [
+            ("Maybe reserve 6, no, make that 8 seats.", "Maybe", "Maybe reserve 8 seats."),
+            ("Наверное, отложим 6, нет, 8 билетов.", "Наверное", "Наверное, отложим 8 билетов."),
+        ]:
+            data = json.loads(groq_editor.model_input(raw))
+            self.assertEqual(data["keep"], [marker])
+            self.assertEqual(data["transcript"], raw)
+            self.assertEqual(check_groq_reply(raw, final, [["6", "8"]]), (final, ""))
+            self.assertTrue(check_groq_reply(raw, final.replace(marker, ""), [["6", "8"]])[1])
+
+    def test_shorter_question_must_keep_scope_and_polarity(self):
+        source = ("Could you see if all these, all the photos in the album? And. "
+                  "Check whether they were scanned correctly or not.")
+        edit = "Could you check whether all photos in the album were scanned correctly?"
+        self.assertEqual(check_groq_reply(source, edit), (edit, ""))
+        for unsafe in (edit.replace("all ", ""), edit.replace("were ", "were not "),
+                       edit.replace("whether ", ""), edit[:-1] + "."):
+            result, reason = check_groq_reply(source, unsafe)
+            self.assertTrue(reason)
+            self.assertEqual(result, source)
+
+    def test_optional_alternative_does_not_cancel_a_real_negative(self):
+        for source, edit, marker in [
+            ("Ask if they did not receive the parcel or not.", "Ask whether they did not receive the parcel.", "not "),
+            ("Проверь, не истёк ли срок или нет.", "Проверь, не истёк ли срок.", "не "),
+        ]:
+            self.assertEqual(check_groq_reply(source, edit), (edit, ""))
+            self.assertEqual(check_groq_reply(source, edit.replace(marker, "")), (source, "negation changed"))
+
     def test_only_a_supported_retracted_phrase_can_disappear_from_mixed_speech(self):
         source = "Переключи режим на Warm Light, нет, на Cool White после заката."
         result = "Переключи режим на Cool White после заката."

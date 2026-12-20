@@ -24,7 +24,9 @@ from .art import MINT, draw_mark, logo
 
 EDGES = ("Left", "Bottom", "Right")
 SIDES = ("Left", "Right")
-GRAPHITE = QColor("#cc50575b")  # 80% opacity
+# Mute wallpaper texture inside the bar and keep the edge visible on graphite.
+GRAPHITE = QColor(80, 87, 91, 145)
+IDLE_RIM = QColor(255, 255, 255, 85)
 MIC_BACKGROUND = QColor("#2f6a58")
 
 
@@ -47,8 +49,8 @@ def nearest_edge(work, cursor):
 def shadow(p, rect, radius, *, graphite=False):
     p.setPen(Qt.NoPen)
     if graphite:
-        tint, offset = (0, 0, 0), 1.5
-        layers = ((4, 3), (3, 3), (2, 5), (1, 10), (0, 18), (-1, 11))
+        tint, offset = (0, 0, 0), 1
+        layers = ((2, 1), (1, 8), (0, 18))
     else:
         tint, offset = (6, 27, 21), 1
         layers = ((4, 6), (3, 10), (2, 14), (1, 21))
@@ -319,11 +321,17 @@ class FloatingBar(QWidget):
     def paint_idle(self, p):
         reveal = self.expand.currentValue()
         width, height = 38 + 10 * reveal, 5 + 21 * reveal
-        body = QRectF(-width / 2, -height / 2, width, height)
+        rim = 1 - reveal
+        # Align the odd-height idle fill to the pixel grid at 100% scaling.
+        body = QRectF(-width / 2, -height / 2 + rim / 2, width, height)
+        outer = body.adjusted(-rim, -rim, rim, rim)
         radius = height / 2
-        shadow(p, body, radius, graphite=True)
-        # Replace the shadow inside the bar so it cannot darken the translucent fill.
+        shadow(p, outer, radius + rim, graphite=True)
+        # Replace each layer so neither the shadow nor the rim tints the fill.
         p.setCompositionMode(QPainter.CompositionMode_Source)
+        if rim:
+            p.setBrush(IDLE_RIM)
+            p.drawRoundedRect(outer, radius + rim, radius + rim)
         channels = zip(GRAPHITE.getRgb(), MIC_BACKGROUND.getRgb())
         p.setBrush(QColor(*(round(a + (b - a) * reveal) for a, b in channels)))
         p.drawRoundedRect(body, radius, radius)
