@@ -30,26 +30,42 @@ Press a shortcut, speak, and the text appears at your cursor. Switch languages m
 
 ### Build from source
 
-You need Rust (stable).
+**Windows** needs Rust (stable). The result is `lite\target\release\DiktantLite.exe`.
 
 ```powershell
 cd lite
-cargo build --release -p diktant-lite    # Windows: lite\target\release\DiktantLite.exe
-cargo run --release -p diktant-core --example transcribe -- <model-dir> sample.wav
+cargo build --release -p diktant-lite
 ```
 
-- **macOS:** `bash lite/macos/build.sh`. Needs Xcode.
-- **Android:** needs JDK 17+, SDK 36 and NDK 29.0.14033849. Run `android/setup.ps1`, then `android/native.ps1`, then `android/gradlew.bat -p android assembleRelease`.
-- **Legacy Python desktop (Windows):** needs Python 3.11 and uv.
+**macOS** needs Rust and Xcode.
 
-  ```powershell
-  uv venv --python 3.11 .venv
-  uv pip install -r requirements-windows.txt
-  .\diktant.cmd --setup
-  .\install-desktop.ps1
-  ```
+```sh
+bash lite/macos/build.sh
+```
 
-To make a test clip, run `ffmpeg -i input.wav -ac 1 -ar 16000 -c:a pcm_s16le sample.wav`.
+**Android** needs Rust, JDK 17+, SDK 36 and NDK 29.0.14033849.
+
+```powershell
+.\android\setup.ps1
+.\android\native.ps1
+.\android\gradlew.bat -p android assembleRelease
+```
+
+**Legacy Python desktop (Windows)** needs Python 3.11 and uv.
+
+```powershell
+uv venv --python 3.11 .venv
+uv pip install -r requirements-windows.txt
+.\diktant.cmd --setup
+.\install-desktop.ps1
+```
+
+**Transcribe a clip** with the shared core. Convert it first with `ffmpeg -i input.wav -ac 1 -ar 16000 -c:a pcm_s16le sample.wav`.
+
+```powershell
+cd lite
+cargo run --release -p diktant-core --example transcribe -- <model-dir> sample.wav
+```
 
 ### Reference
 
