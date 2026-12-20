@@ -35,7 +35,8 @@ jobs:
         working-directory: lite
         run: |
           cargo test --locked -p diktant-core --lib
-          cargo build --locked -p diktant-relay -p diktant-core --example sync_check
+          cargo build --locked -p diktant-relay
+          cargo build --locked -p diktant-core --example sync_check
       - name: Key sync protocol against a real relay
         working-directory: lite
         run: |
