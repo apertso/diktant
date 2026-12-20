@@ -71,6 +71,8 @@ Ideas, bug reports and pull requests are welcome, especially from speakers who m
 - **Quality changes** are judged on new wording in both languages, including text that should stay unchanged. Don't add rules that recognize particular phrases. Improve the model, the instructions or recognition instead. See [AGENTS.md](AGENTS.md).
 - **Keep it simple.** Small dependencies, few settings, no telemetry.
 
+Diktant is [MIT licensed](LICENSE). The GigaAM model and other downloaded models keep their own licenses.
+
 ## Design rules
 
 These hold across all apps:
