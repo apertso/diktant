@@ -12,8 +12,10 @@ try {
     if ($Target -eq "diktant") {
         $lib = 'app/src/main/jniLibs/arm64-v8a'
         New-Item -ItemType Directory -Force $lib | Out-Null
-        Copy-Item deps/jni/arm64-v8a/libonnxruntime.so $lib
+        Remove-Item -ErrorAction SilentlyContinue "$lib/libonnxruntime.so"
         & "$ndk/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-strip.exe" --strip-unneeded build/cpu/libdiktant.so -o "$lib/libdiktant.so"
         if ($LASTEXITCODE) {throw 'Native strip failed'}
+        # Speech core and Kotlin bindings.
+        & "$PSScriptRoot/../lite/android.ps1"
     }
 } finally { Pop-Location }

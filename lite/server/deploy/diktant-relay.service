@@ -1,0 +1,29 @@
+# Key sync relay. Listens on localhost; put a TLS reverse proxy in front, e.g.
+# Caddy:  sync.example.com { reverse_proxy 127.0.0.1:8787 }
+[Unit]
+Description=Diktant key sync relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=diktant-relay
+Environment=DIKTANT_RELAY_ADDR=127.0.0.1:8787
+Environment=DIKTANT_RELAY_DB=/var/lib/diktant-relay/relay.db
+ExecStart=/usr/local/bin/diktant-relay
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

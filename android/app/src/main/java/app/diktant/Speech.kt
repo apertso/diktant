@@ -8,36 +8,49 @@ import android.os.Process
 import java.io.Closeable
 import java.io.File
 import java.util.concurrent.Executors
-import java.util.concurrent.Future
 import kotlin.math.sqrt
+import uniffi.diktant_core.CancelToken
+import uniffi.diktant_core.Dictation
+import uniffi.diktant_core.ProgressListener
+import uniffi.diktant_core.TextListener
+import uniffi.diktant_core.modelStatus
+import uniffi.diktant_core.prepareModels
+import uniffi.diktant_core.Engine as CoreEngine
 
+/** Local Polish (llama.cpp). Speech runs in the shared Rust core. */
 internal object Native {
     init { System.loadLibrary("diktant") }
-    external fun load(directory: ByteArray, threads: Int)
-    external fun recognize(pcm: ShortArray): ByteArray
-    external fun newVad(): Long
-    external fun voiced(vad: Long, frame: ShortArray): Int
-    external fun freeVad(vad: Long)
     external fun polish(path: ByteArray, prompt: ByteArray, request: Int): ByteArray?
     external fun nextEdit(): Int
 }
 
+internal class ModelMissing(val bytes: Long) : Exception("Speech model missing")
+
 internal object Engine {
     val speech = Executors.newSingleThreadExecutor()
     val editor = Executors.newSingleThreadExecutor()
-    private var ready = false
+    @Volatile var core: CoreEngine? = null
+        private set
     const val THREADS = 4
+    const val MURMUR = "murmur-lfm3-1.7b-lfm3-r16-Q4_0.gguf"
 
     // Called only on speech. A failed initialization can be retried.
+    // USB-provisioned files in filesDir are verified and test-run once.
     fun prepare(dir: File, threads: Int = THREADS) {
-        if (ready) return
-        Native.load(dir.path.toByteArray(), threads)
-        Native.recognize(ShortArray(16000))
-        ready = true
+        if (core != null) return
+        android.system.Os.setenv("RTEN_NUM_THREADS", threads.toString(), true)
+        val status = modelStatus(dir.path)
+        if (!status.ready) {
+            if (status.missingBytes > 0UL) throw ModelMissing(status.missingBytes.toLong())
+            prepareModels(dir.path, emptyList(), object : ProgressListener {
+                override fun onProgress(done: ULong, total: ULong) {}
+            }, CancelToken())
+        }
+        core = CoreEngine(dir.path)
     }
 
     fun polish(dir: File, text: String, request: Int): String {
-        val path = File(dir, "murmur-lfm3-1.7b-lfm3-r16-Q4_0.gguf")
+        val path = File(dir, MURMUR)
         check(path.isFile)
         val raw = Native.polish(path.path.toByteArray(), Editing.prompt(text).toByteArray(), request)
         return raw?.decodeToString()?.trim().orEmpty()
@@ -48,64 +61,42 @@ internal const val FRAME = 320
 internal const val LIMIT = 300 * 50
 internal data class Draft(val raw: String, val text: String, val segments: Int)
 
+/**
+ * One take on the shared core segmenter. Capture may start before the model
+ * has loaded; frames wait in memory until the engine is ready.
+ */
 internal class Take(private val preview: (String) -> Unit = {}) : Closeable {
-    private val vad = Native.newVad().also { check(it != 0L) }
-    private val frames = ArrayList<ShortArray>(375)
-    private val speech = ArrayList<Boolean>(375)
-    private val jobs = mutableListOf<Future<String>>()
-    private val partial = StringBuilder() // speech executor only
-    private var quiet = 0
+    private var dictation: Dictation? = null
+    private val waiting = ArrayList<ShortArray>()
+    private val listener = object : TextListener { override fun onText(text: String) = preview(text) }
+
+    private fun open(): Dictation? {
+        dictation?.let { return it }
+        val engine = Engine.core ?: return null
+        return Dictation(engine, listener).also { d ->
+            dictation = d
+            waiting.forEach { d.add(it.asList()) }
+            waiting.clear()
+        }
+    }
 
     fun add(frame: ShortArray) {
         require(frame.size == FRAME)
-        val voiced = Native.voiced(vad, frame).also { check(it >= 0) } == 1
-        frames.add(frame)
-        speech.add(voiced)
-        quiet = if (voiced) 0 else quiet + 1
-        val size = frames.size
-        when {
-            quiet == size && size > 10 -> cut(size - 10)
-            quiet >= 12 && size >= 150 -> cut(size - 6)
-            size >= 375 -> {
-                // Pick the middle of the quietest 120 ms in the last three seconds.
-                val start = size - 150
-                val energy = DoubleArray(150) { i ->
-                    frames[start + i].sumOf { it.toLong() * it }.toDouble() / FRAME
-                }
-                val valley = (0..144).minBy { i -> (i until i + 6).sumOf { energy[it] } }
-                cut(start + valley + 3)
-            }
-        }
-    }
-
-    private fun cut(end: Int) {
-        if (speech.subList(0, end).count { it } >= 4) {
-            val pcm = ShortArray(end * FRAME)
-            for (i in 0 until end) frames[i].copyInto(pcm, i * FRAME)
-            jobs += Engine.speech.submit<String> {
-                val line = Native.recognize(pcm).decodeToString().trim()
-                if (line.isNotEmpty()) {
-                    if (partial.isNotEmpty()) partial.append(' ')
-                    partial.append(line)
-                    preview(partial.toString())
-                }
-                line
-            }
-        }
-        frames.subList(0, end).clear()
-        speech.subList(0, end).clear()
-        quiet = minOf(quiet, frames.size)
+        val d = open()
+        if (d == null) waiting.add(frame) else d.add(frame.asList())
     }
 
     fun finish(): Draft {
-        cut(frames.size)
-        val raw = jobs.map { it.get() }.filter { it.isNotBlank() }.joinToString(" ")
-        return Draft(raw, Editing.clean(raw).ifBlank { raw }, jobs.size)
+        val d = open() ?: error("Speech model unavailable")
+        val t = d.finish()
+        val raw = t.text.trim()
+        return Draft(raw, Editing.clean(raw).ifBlank { raw }, t.segments.toInt())
     }
 
     override fun close() {
-        jobs.forEach { it.cancel(false) }
-        Native.freeVad(vad)
+        dictation?.let { it.cancel(); it.close() }
+        dictation = null
+        waiting.clear()
     }
 }
 

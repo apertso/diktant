@@ -1,0 +1,75 @@
+name: Key sync relay
+
+# Deploys independently of app releases. Deployment runs only when the
+# RELAY_HOST secret is configured.
+on:
+  push:
+    branches: [main]
+    paths: ['lite/server/**', 'lite/Cargo.lock', '.github/workflows/relay.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: relay-deploy
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Build and test
+        working-directory: lite
+        run: |
+          cargo build --locked --release -p diktant-relay
+          cargo build --locked -p diktant-core --example sync_check
+          DIKTANT_RELAY_DB="$RUNNER_TEMP/relay.db" target/release/diktant-relay &
+          sleep 1
+          target/debug/examples/sync_check http://127.0.0.1:8787
+          cp target/release/diktant-relay server/deploy/diktant-relay.service "$RUNNER_TEMP/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diktant-relay
+          path: |
+            ${{ runner.temp }}/diktant-relay
+            ${{ runner.temp }}/diktant-relay.service
+          if-no-files-found: error
+
+  deploy:
+    needs: build
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: relay
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: diktant-relay
+          path: relay
+      - name: Deploy over SSH
+        env:
+          RELAY_HOST: ${{ secrets.RELAY_HOST }}
+          RELAY_USER: ${{ secrets.RELAY_USER }}
+          RELAY_SSH_KEY: ${{ secrets.RELAY_SSH_KEY }}
+          RELAY_KNOWN_HOSTS: ${{ secrets.RELAY_KNOWN_HOSTS }}
+        run: |
+          if [ -z "$RELAY_HOST" ]; then echo "RELAY_HOST is not configured; skipping deployment."; exit 0; fi
+          install -m 700 -d ~/.ssh
+          echo "$RELAY_SSH_KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
+          echo "$RELAY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          scp relay/diktant-relay relay/diktant-relay.service "$RELAY_USER@$RELAY_HOST:/tmp/"
+          ssh "$RELAY_USER@$RELAY_HOST" 'set -e
+            sudo install -m 755 /tmp/diktant-relay /usr/local/bin/diktant-relay.new
+            sudo install -m 644 /tmp/diktant-relay.service /etc/systemd/system/diktant-relay.service
+            sudo mv /usr/local/bin/diktant-relay.new /usr/local/bin/diktant-relay
+            sudo systemctl daemon-reload
+            sudo systemctl enable diktant-relay
+            sudo systemctl restart diktant-relay
+            sleep 1
+            curl -fsS http://127.0.0.1:8787/health'
+          rm ~/.ssh/id_ed25519

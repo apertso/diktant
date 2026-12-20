@@ -269,11 +269,21 @@ internal class Screen(private val a: Activity) {
         recover.show(LastDictation.draft != null)
     }
 
-    fun idle(hasDraft: Boolean, ready: Boolean, message: String, retry: Boolean = false) {
+    fun downloading(what: String) {
+        primary.style("Cancel",0,Color.rgb(227,232,224),ink)
+        primary.isEnabled = true
+        primary.alpha = 1f
+        secondary.show(false)
+        gap.show(false)
+        status.text = "Preparing $what…"
+    }
+
+    fun idle(hasDraft: Boolean, ready: Boolean, message: String, retry: Boolean = false, download: Boolean = false) {
         floating.isEnabled = true
         recover.isEnabled = true
         idle.show(!hasDraft)
         idleTitle.text = when {
+            download -> "Speech model needed"
             retry -> "Speech model unavailable"
             ready -> "Ready to dictate"
             else -> "Loading speech model…"
@@ -287,14 +297,14 @@ internal class Screen(private val a: Activity) {
         secondary.show(hasDraft)
         gap.show(hasDraft)
         status.text = message
-        primary.isEnabled = ready || retry || hasDraft
+        primary.isEnabled = ready || retry || hasDraft || download
         primary.alpha = if (primary.isEnabled) 1f else .5f
         if (hasDraft) {
-            secondary.style(if (retry) "Retry" else "Record",R.drawable.mic,mint,green)
-            secondary.isEnabled = ready || retry
+            secondary.style(if (download) "Download" else if (retry) "Retry" else "Record",R.drawable.mic,mint,green)
+            secondary.isEnabled = ready || retry || download
             primary.style("Copy",R.drawable.copy,green)
         } else {
-            primary.style(if (retry) "Retry" else "Record",R.drawable.mic,green)
+            primary.style(if (download) "Download" else if (retry) "Retry" else "Record",R.drawable.mic,green)
         }
     }
 

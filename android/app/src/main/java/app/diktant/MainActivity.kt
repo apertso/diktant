@@ -36,6 +36,9 @@ class MainActivity : Activity() {
     private var settingText = false
     private var editId = 0
     private val recorder = Executors.newSingleThreadExecutor()
+    private var missing = 0L
+    private var downloading = false
+    private lateinit var updates: Updates
 
     // Both the microphone and the debug fixture player feed the same Take.
     internal var source: (Capture, Take, () -> Unit, (Double) -> Unit) -> Unit = Capture::read
@@ -55,6 +58,7 @@ class MainActivity : Activity() {
         }
         ui.primary.setOnClickListener {
             when {
+                downloading -> Downloads.active?.cancel()
                 current != null -> stop()
                 Notebook.page != null -> copy()
                 else -> recordOrRetry()
@@ -93,7 +97,9 @@ class MainActivity : Activity() {
             }
         })
         Notebook.page?.let { replaceText(it.text) }
+        updates = Updates(this, { ui.status.text = it }, { current != null || polishing || downloading })
         load()
+        updates.check()
     }
 
     private fun floatingEnabled(): Boolean {
@@ -162,8 +168,13 @@ class MainActivity : Activity() {
                 if (isDestroyed) return@runOnUiThread
                 ready = loaded.isSuccess
                 failure = !ready
+                missing = (loaded.exceptionOrNull() as? ModelMissing)?.bytes ?: 0L
+                if (missing > 0) {
+                    ui.idle(Notebook.page != null, false, "Download GigaAM once (${mb(missing)}). Speech then stays on this phone.", download = true)
+                    return@runOnUiThread
+                }
                 idle(when {
-                    !ready -> "Speech model unavailable. Restore the model files, then tap Retry."
+                    !ready -> "Speech model unavailable. Tap Retry to verify the files again."
                     Notebook.page != null -> "Tap the text to edit"
                     else -> "Up to 5 minutes per recording"
                 })
@@ -197,7 +208,43 @@ class MainActivity : Activity() {
         idle(message)
     }
 
+    private fun download(murmur: Boolean = false) {
+        val size = if (murmur) Downloads.MURMUR_BYTES else missing
+        val what = if (murmur) "Polish model" else "speech model"
+        fun go() {
+            downloading = true
+            ui.downloading(what)
+            Thread {
+                val r = runCatching {
+                    val report = { d: Long, t: Long -> runOnUiThread { ui.status.text = "Downloading $what · ${mb(d)} of ${mb(t)}" } }
+                    if (murmur) Downloads.murmur(filesDir, report) else Downloads.speech(filesDir, report)
+                }
+                runOnUiThread {
+                    downloading = false
+                    if (isDestroyed) return@runOnUiThread
+                    val e = r.exceptionOrNull()
+                    if (murmur) {
+                        idle(if (e == null) "Polish model ready" else "Polish model not downloaded · ${e.reason}")
+                        if (e == null) polish()
+                    } else if (e == null) load()
+                    else ui.idle(Notebook.page != null, false, "Download stopped · ${e.reason}. Tap Download to resume.", download = true)
+                    updates.installWhenIdle()
+                }
+            }.start()
+        }
+        // Confirm large transfers on metered networks. Never download silently on mobile data.
+        if (metered() || murmur) {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Download $what?")
+                .setMessage("About ${mb(size)}." + (if (metered()) " You are on a metered connection." else "") +
+                    " The file is verified before use and can be resumed.")
+                .setPositiveButton("Download") { _, _ -> go() }
+                .setNegativeButton("Not now", null).show()
+        } else go()
+    }
+
     private fun recordOrRetry() {
+        if (missing > 0) return download()
         if (failure) return load()
         if (!ready) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -262,6 +309,7 @@ class MainActivity : Activity() {
                             display(Page(result.raw,result.text), if (capture.count >= LIMIT)
                                 "5-minute limit reached · Draft ready" else "Tap the text to edit")
                         }
+                        updates.installWhenIdle()
                     }
                 }
             } catch (_: Exception) {
@@ -306,6 +354,7 @@ class MainActivity : Activity() {
     private fun polish() {
         val page = Notebook.page ?: return
         if (page.text.isBlank()) return
+        if (!java.io.File(filesDir, Engine.MURMUR).isFile) return download(murmur = true)
         if (page.text.length > 5000) {
             ui.status.text = "Too long to polish in one pass. Draft kept."
             return
@@ -337,6 +386,7 @@ class MainActivity : Activity() {
                     }
                 }
                 actions()
+                updates.installWhenIdle()
             }
         }
     }
@@ -347,6 +397,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        updates.close()
         current?.cancelled = true
         cancelEdit()
         recorder.shutdown()

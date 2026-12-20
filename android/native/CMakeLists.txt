@@ -10,12 +10,8 @@ set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod+fp16+i8mm" CACHE STRING "")
 set(LLAMA_OPENSSL OFF CACHE BOOL "")
 add_subdirectory(${DEPS}/llama.cpp-b13171 llama EXCLUDE_FROM_ALL)
 
-set(VAD ${DEPS}/webrtcvad_wheels-2.0.14.post1/cbits)
-file(GLOB VAD_SOURCES ${VAD}/webrtc/common_audio/signal_processing/*.c ${VAD}/webrtc/common_audio/vad/*.c)
-add_library(onnxruntime SHARED IMPORTED)
-set_target_properties(onnxruntime PROPERTIES IMPORTED_LOCATION ${DEPS}/jni/arm64-v8a/libonnxruntime.so)
-add_library(diktant SHARED speech.cpp polish.cpp ${VAD_SOURCES})
-target_compile_definitions(diktant PRIVATE WEBRTC_POSIX)
-target_include_directories(diktant PRIVATE ${DEPS}/headers ${VAD})
-target_link_libraries(diktant PRIVATE onnxruntime llama log android)
+# Speech, VAD and segmentation live in the Rust core (lite/core). This library
+# only hosts the optional local Polish model.
+add_library(diktant SHARED polish.cpp)
+target_link_libraries(diktant PRIVATE llama log android)
 target_link_options(diktant PRIVATE "-Wl,--exclude-libs,ALL")
