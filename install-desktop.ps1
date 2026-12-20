@@ -20,7 +20,7 @@ foreach ($folder in 'Desktop','Programs') {
     $shortcut.TargetPath = $pythonw
     $shortcut.Arguments = '"' + $entry + '"'
     $shortcut.WorkingDirectory = $PSScriptRoot
-    $shortcut.Description = 'Diktant — local Russian and English dictation'
+    $shortcut.Description = 'Diktant — multilingual voice typing'
     $shortcut.IconLocation = "$icon,0"
     $shortcut.Save()
     Write-Output $link

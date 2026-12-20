@@ -2,6 +2,7 @@
 uniffi::setup_scaffolding!();
 
 pub mod asr;
+pub mod azure;
 pub mod editing;
 mod ffi;
 pub mod models;

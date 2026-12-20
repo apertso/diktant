@@ -189,7 +189,7 @@ class DictationService : AccessibilityService() {
         worker.execute {
             var error = "Microphone unavailable. Check microphone access."
             try {
-                Take().use { take ->
+                Take(Recognition(this)).use { take ->
                     current.read(take, {}, { rms ->
                         val frames = current.count
                         active {
@@ -218,6 +218,7 @@ class DictationService : AccessibilityService() {
                             LastDictation.draft = draft
                             if (!unlocked() || !runCatching { target.finish(draft.text) }.getOrDefault(false))
                                 notice("Field changed. Open Last dictation in Diktant.")
+                            else if (draft.issue.isNotEmpty()) notice(draft.issue)
                         }
                     }
                 }

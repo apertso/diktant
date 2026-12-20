@@ -47,10 +47,10 @@ class DesktopWidgetTests(unittest.TestCase):
                 self.assertEqual(reply.returncode, 0)
                 return json.loads(data)
 
-        self.assertEqual(fetch(), {"ready": True, "save_recordings": False})
+        self.assertEqual(fetch(), {"ready": True, "save_recordings": False, "recognition": "GigaAM"})
         home.save_recordings.click()
         desktop.paste.pending = (1, [])
-        self.assertEqual(fetch(), {"ready": False, "save_recordings": True})
+        self.assertEqual(fetch(), {"ready": False, "save_recordings": True, "recognition": "GigaAM"})
         desktop.paste.pending = None
         desktop.stage = "recording"
         self.assertFalse(fetch()["ready"])
@@ -180,6 +180,41 @@ class DesktopWidgetTests(unittest.TestCase):
         column = [image.pixelColor(x, j).getRgb() for j in range(y - 3, y + 4)]
         self.assertEqual(column, [rim] + [fill] * 5 + [rim])
 
+    @patch("desktop.azure_speech.keys")
+    @patch("groq_editor.keys.saved_key", return_value="mocked")
+    def test_azure_default_key_and_independent_local_fallback(self, groq_key, keys):
+        from PySide6.QtWidgets import QLineEdit
+
+        keys.saved_key.return_value = keys.environment_key.return_value = ""
+        h = self.home("Groq (cloud)")
+        h.select(2)
+        panel = h.azure_settings
+        self.assertEqual(h.recognizer.currentData(), "azure")
+        self.assertEqual(h.privacy_text.text(), "Groq · Cloud")
+        self.assertFalse(h.azure_resource)
+        self.assertEqual(panel.key.echoMode(), QLineEdit.Password)
+        panel.endpoint.setText("https://example.com/api/projects/test")
+        panel.key.setText("test-key")
+        panel.save.click()
+        keys.save_key.assert_not_called()
+        panel.endpoint.setText("https://test-resource.services.ai.azure.com/api/projects/test")
+        keys.saved_key.return_value = "test-key"
+        panel.save.click()
+        keys.save_key.assert_called_once_with("test-key")
+        self.assertEqual(h.azure_resource, "test-resource")
+        self.assertEqual(panel.key.text(), "")
+        self.assertEqual(h.privacy_text.text(), "Azure + Groq")
+        h.recognizer.setCurrentIndex(1)
+        self.assertFalse(h.azure_resource)
+        self.assertEqual(h.privacy_text.text(), "Groq · Cloud")
+        h.recognizer.setCurrentIndex(0)
+        self.assertEqual(h.azure_resource, "test-resource")
+        panel.remove.click()
+        keys.remove_key.assert_called_once()
+        self.assertEqual(h.recognizer.currentData(), "gigaam")
+        self.assertFalse(h.azure_resource)
+        self.assertEqual(h.cleanup.currentData(), "Groq (cloud)")
+
     @patch("groq_editor.keys.saved_key", return_value="mocked")
     def test_cleanup_keyboard_dropdown_and_microphone_switch(self, saved):
         from PySide6.QtCore import Qt
@@ -276,11 +311,12 @@ class DesktopWidgetTests(unittest.TestCase):
             try:
                 desktop.show_settings()
                 self.assertEqual(settings.value("cleanup"), "Polished")
-                self.assertFalse(settings.contains("recognizer"))
+                self.assertEqual(settings.value("recognizer"), "gigaam")
                 self.assertEqual(desktop.home.privacy_text.text(), "On-device")
                 self.assertFalse(desktop.home.groq_settings.isVisible())
                 fields = desktop.home.pages.widget(2).findChildren(QLineEdit)
-                self.assertEqual(fields, [desktop.home.groq_settings.key])
+                azure = desktop.home.azure_settings
+                self.assertCountEqual(fields, [azure.endpoint, azure.key, desktop.home.groq_settings.key])
             finally:
                 desktop.close()
             self.assertFalse(gemini.method_calls)

@@ -73,6 +73,8 @@ fn cli(args: &[String]) -> i32 {
         println!("Speech model: {}", match state { diktant_core::models::State::Ready => "ready".to_string(), diktant_core::models::State::Missing { bytes } => format!("missing ({bytes} bytes to verify or download)") });
         println!("Model folder: {}", dir.display());
         let s = store::Settings::load();
+        println!("Recognition: {}", if s.azure().is_some() { "Azure MAI 2.5 Clean" }
+            else if s.use_azure { "GigaAM (Azure not configured)" } else { "GigaAM" });
         println!("Editing: {} · Groq key: {}", s.editor, match store::groq_key() { Some((_, true)) => "saved", Some((_, false)) => "environment", None => "none" });
         println!("Key sync: {}", if store::load_sync().is_some() { "set up" } else { "off" });
         return if state == diktant_core::models::State::Ready { 0 } else { 1 };

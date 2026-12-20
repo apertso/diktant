@@ -72,7 +72,7 @@ fn create_shortcut(exe: &Path, link: &Path) -> bool {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let Ok(sl) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER) else { return false };
         let _ = sl.SetPath(&HSTRING::from(exe.as_os_str()));
-        let _ = sl.SetDescription(&HSTRING::from("Local dictation for Russian and English"));
+        let _ = sl.SetDescription(&HSTRING::from("Multilingual voice typing"));
         let Ok(pf) = sl.cast::<IPersistFile>() else { return false };
         pf.Save(&HSTRING::from(link.as_os_str()), true).is_ok()
     }

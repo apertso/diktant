@@ -1,6 +1,7 @@
 //! Split 16 kHz mono PCM16 at pauses and transcribe completed segments on one worker.
 //! Mirrors speech.py so every app segments speech the same way.
 use crate::asr::GigaAm;
+use crate::azure::Azure;
 use crate::vad::Vad;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -23,9 +24,11 @@ pub struct Transcript {
     /// Time from finish() to the full transcript.
     pub finish_ms: u32,
     pub segments: u32,
+    pub recognition_issue: String,
 }
 
 pub struct Session {
+    azure: Option<Azure>,
     vad: Vad,
     frames: Vec<i16>,
     speech: Vec<bool>,
@@ -67,6 +70,7 @@ impl Session {
             }
         }).expect("speech worker");
         Session {
+            azure: None,
             vad: Vad::new(), frames: Vec::with_capacity(MAX_SEGMENT * FRAME), speech: Vec::with_capacity(MAX_SEGMENT),
             quiet: 0, count: 0, jobs: 0, cancelled, tx: Some(tx), rx, worker: Some(worker),
         }
@@ -74,11 +78,16 @@ impl Session {
 
     pub fn frames(&self) -> usize { self.count }
 
+    pub fn use_azure(&mut self, azure: Azure) {
+        if self.count == 0 { self.azure = Some(azure); }
+    }
+
     /// Add one 20 ms frame (320 samples). Returns the meter level.
     pub fn add(&mut self, frame: &[i16]) -> f32 {
         let mut chunk = [0i16; FRAME];
         let n = frame.len().min(FRAME);
         chunk[..n].copy_from_slice(&frame[..n]);
+        if let Some(azure) = self.azure.as_mut() { azure.pcm.extend_from_slice(&chunk); }
         let voiced = self.vad.voiced(&chunk);
         self.count += 1;
         self.frames.extend_from_slice(&chunk);
@@ -123,6 +132,17 @@ impl Session {
         let size = self.speech.len();
         if size > 0 { self.cut(size); }
         self.tx = None;
+        let mut recognition_issue = String::new();
+        let seconds = self.count as f64 / FRAMES_PER_SECOND as f64;
+        // The local worker can finish its last segment during the upload.
+        if let Some(azure) = self.azure.take().filter(|_| self.jobs > 0) {
+            match azure.recognize() {
+                Ok(text) => return Ok(Transcript {
+                    text, seconds, finish_ms: started.elapsed().as_millis() as u32, segments: 1, recognition_issue,
+                }),
+                Err(reason) => recognition_issue = format!("{reason} · Used GigaAM"),
+            }
+        }
         let mut lines = Vec::with_capacity(self.jobs);
         for _ in 0..self.jobs {
             match self.rx.recv() {
@@ -134,7 +154,7 @@ impl Session {
         if let Some(w) = self.worker.take() { let _ = w.join(); }
         Ok(Transcript {
             text: lines.join(" "),
-            seconds: self.count as f64 / FRAMES_PER_SECOND as f64,
+            seconds, recognition_issue,
             finish_ms: started.elapsed().as_millis() as u32,
             segments: self.jobs as u32,
         })

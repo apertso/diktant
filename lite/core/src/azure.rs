@@ -1,0 +1,124 @@
+//! Direct MAI-Transcribe 2.5 Clean recognition of one completed take.
+use crate::{asr::RATE, net};
+use ring::rand::{SecureRandom, SystemRandom};
+use serde::Deserialize;
+use std::time::Duration;
+
+const DEFINITION: &str = r#"{"enhancedMode":{"enabled":true,"model":"MAI-Transcribe-2.5","modelOptions":{"transcribeStyle":"clean"}}}"#;
+
+/// Never send a subscription key to a user-supplied host or a redirect.
+pub fn resource_name(value: &str) -> Option<String> {
+    let value = value.trim().to_ascii_lowercase();
+    let name = match value.strip_prefix("https://") {
+        Some(url) => {
+            let (name, suffix) = url.split('/').next()?.split_once('.')?;
+            if !matches!(suffix, "services.ai.azure.com" | "cognitiveservices.azure.com") { return None; }
+            name
+        }
+        None => &value,
+    };
+    if !(2..=64).contains(&name.len()) || name.starts_with('-') || name.ends_with('-')
+        || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') { return None; }
+    Some(name.into())
+}
+
+pub struct Azure {
+    resource: String,
+    key: String,
+    pub(crate) pcm: Vec<i16>,
+}
+
+impl Azure {
+    pub fn new(resource: &str, key: String) -> Option<Self> {
+        if key.is_empty() || !key.bytes().all(|c| c.is_ascii_graphic()) { return None; }
+        Some(Self { resource: resource_name(resource)?, key, pcm: Vec::new() })
+    }
+
+    pub(crate) fn recognize(self) -> Result<String, &'static str> {
+        let url = format!("https://{}.cognitiveservices.azure.com/speechtotext/transcriptions:transcribe?api-version=2025-10-15", self.resource);
+        let mut bytes = [0; 16];
+        SystemRandom::new().fill(&mut bytes).map_err(|_| "Azure unavailable")?;
+        let boundary = net::hex(&bytes);
+        let body = multipart(&boundary, &self.pcm);
+        let timeout = Duration::from_secs_f64((self.pcm.len() as f64 / RATE as f64 / 45.).max(0.75));
+        let mut reply = net::agent(timeout).post(&url).config().max_redirects(0).build()
+            .header("Ocp-Apim-Subscription-Key", self.key)
+            .header("Content-Type", format!("multipart/form-data; boundary={boundary}"))
+            .send(body.as_slice()).map_err(|e| match e {
+                ureq::Error::Timeout(_) => "Azure timed out",
+                _ => "Azure unavailable",
+            })?;
+        match reply.status().as_u16() {
+            200 => {}
+            401 | 403 => return Err("Check Azure key or resource"),
+            429 => return Err("Azure rate limit"),
+            _ => return Err("Azure unavailable"),
+        }
+        let data = reply.body_mut().with_config().limit(1024 * 1024).read_to_vec().map_err(|_| "Azure unavailable")?;
+        transcript(&data)
+    }
+}
+
+fn multipart(boundary: &str, pcm: &[i16]) -> Vec<u8> {
+    let mut body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"definition\"\r\nContent-Type: application/json\r\n\r\n{DEFINITION}\r\n\
+         --{boundary}\r\nContent-Disposition: form-data; name=\"audio\"; filename=\"clip.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
+    ).into_bytes();
+    let n = (pcm.len() * 2) as u32;
+    body.reserve(44 + n as usize + boundary.len() + 8);
+    body.extend(b"RIFF");
+    body.extend((36 + n).to_le_bytes());
+    body.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    body.extend((RATE as u32).to_le_bytes());
+    body.extend((2 * RATE as u32).to_le_bytes());
+    body.extend(b"\x02\0\x10\0data");
+    body.extend(n.to_le_bytes());
+    for s in pcm { body.extend(s.to_le_bytes()); }
+    body.extend(format!("\r\n--{boundary}--\r\n").as_bytes());
+    body
+}
+
+fn transcript(data: &[u8]) -> Result<String, &'static str> {
+    #[derive(Deserialize)]
+    struct Response { #[serde(rename = "combinedPhrases")] phrases: Vec<Phrase> }
+    #[derive(Deserialize)]
+    struct Phrase { text: String }
+    let response: Response = serde_json::from_slice(data).map_err(|_| "Invalid Azure reply")?;
+    let text = response.phrases.into_iter().map(|p| p.text).collect::<Vec<_>>().join(" ");
+    if text.trim().is_empty() || text.contains('\0') { return Err("No Azure transcript"); }
+    Ok(text.trim().into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_azure_resources() {
+        for value in ["My-Model", "https://my-model.services.ai.azure.com/api/projects/test", "https://my-model.cognitiveservices.azure.com/"] {
+            assert_eq!(resource_name(value).as_deref(), Some("my-model"));
+        }
+        for value in ["", "http://host", "a.b", "host/abc", "-test", "https://a.services.ai.azure.com.evil.com", "a@b", "a:80"] {
+            assert!(resource_name(value).is_none());
+        }
+        assert!(Azure::new("example", "bad\nkey".into()).is_none());
+    }
+
+    #[test]
+    fn wav_and_clean_mode() {
+        let body = multipart("xyz", &[1, -2]);
+        let start = body.windows(4).position(|w| w == b"RIFF").unwrap();
+        let part = std::str::from_utf8(&body[..start]).unwrap();
+        assert!(part.contains("\"transcribeStyle\":\"clean\"") && part.contains("MAI-Transcribe-2.5"));
+        assert_eq!(&body[start+24..start+28], &16000u32.to_le_bytes());
+        assert_eq!(&body[start+36..], b"data\x04\0\0\0\x01\0\xfe\xff\r\n--xyz--\r\n");
+    }
+
+    #[test]
+    fn multilingual_reply_or_fallback() {
+        assert_eq!(transcript(r#"{"combinedPhrases":[{"text":"Merci."},{"text":"See you!"}]}"#.as_bytes()), Ok("Merci. See you!".into()));
+        for data in ["{}", "not-json", r#"{"combinedPhrases":[{"text":""}]}"#, r#"{"combinedPhrases":[]}"#] {
+            assert!(transcript(data.as_bytes()).is_err());
+        }
+    }
+}

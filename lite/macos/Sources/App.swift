@@ -61,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func noModel(_ bytes: UInt64) {
-        message = "Download GigaAM once (\(mb(bytes))). Speech then stays on this Mac."
+        message = "Download GigaAM once (\(mb(bytes))) for offline recognition and fallback."
         stage = .noModel
     }
 
@@ -115,6 +115,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard ok else { return self.notice("Allow microphone access in System Settings → Privacy & Security") }
             self.target = NSWorkspace.shared.frontmostApplication
             let d = Dictation(engine: engine, listener: Preview { _ in })
+            if self.settings.useAzure != false, let resource = self.settings.azureResource,
+               let key = Keychain.read("azure") {
+                d.useAzure(resource: resource, key: key)
+            }
             self.dictation = d
             do {
                 try self.mic.start { frame in
@@ -157,16 +161,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 do {
                     let t = try d.finish()
                     var text = t.text
-                    var note = ""
+                    var notes = [t.recognitionIssue]
                     if !text.isEmpty, editor != "raw" {
                         // Groq must answer within the one-second budget from Stop; otherwise keep the draft.
                         let budget = editor == "groq" ? max(0, 940 - Int(Date().timeIntervalSince(stopped) * 1000)) : 8000
-                        let r = editText(text: text, editor: editor, key: key, deadlineMs: UInt64(budget))
-                        text = r.text
-                        if !r.issue.isEmpty { note = "Kept draft · \(r.issue)" }
+                        if budget > 0 {
+                            let r = editText(text: text, editor: editor, key: key, deadlineMs: UInt64(budget))
+                            text = r.text
+                            if !r.issue.isEmpty { notes.append("Kept draft · \(r.issue)") }
+                        } else { notes.append("Kept draft · editor timed out") }
                     }
                     text = applyDictionary(text: text, dictionary: dictionary)
                     let original = t.text
+                    let note = notes.filter { !$0.isEmpty }.joined(separator: " · ")
                     self.main {
                         self.dictation = nil
                         if text.isEmpty { return self.notice("No speech detected") }
@@ -366,14 +373,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func showSettings() {
         window?.close()
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 420), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 640), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         w.title = "Diktant Lite"
         w.isReleasedWhenClosed = false
         w.delegate = self
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 10
+        stack.spacing = 8
         stack.edgeInsets = NSEdgeInsets(top: 18, left: 18, bottom: 18, right: 18)
 
         let shortcut = NSPopUpButton()
@@ -382,6 +389,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         shortcut.target = self
         shortcut.action = #selector(shortcutChanged(_:))
         stack.addArrangedSubview(row("Shortcut", shortcut))
+
+        let speech = NSPopUpButton()
+        speech.addItems(withTitles: ["Azure MAI 2.5 Clean (cloud)", "GigaAM v4 (on device)"])
+        speech.selectItem(at: settings.useAzure == false ? 1 : 0)
+        speech.target = self
+        speech.action = #selector(speechChanged(_:))
+        stack.addArrangedSubview(row("Recognition", speech))
+        let help = NSTextField(wrappingLabelWithString: "Azure sends audio to Microsoft after Stop for multilingual recognition. Charges may apply. Without a key or connection, Diktant uses GigaAM on this Mac.")
+        help.widthAnchor.constraint(equalToConstant: 452).isActive = true
+        stack.addArrangedSubview(help)
+        let resource = NSTextField(string: settings.azureResource ?? "")
+        resource.placeholderString = "Resource name or Foundry project URL"
+        resource.widthAnchor.constraint(equalToConstant: 330).isActive = true
+        stack.addArrangedSubview(row("Azure resource", resource))
+        let azureKey = NSSecureTextField()
+        azureKey.placeholderString = Keychain.read("azure") == nil ? "Azure API key" : "Saved in Keychain"
+        azureKey.widthAnchor.constraint(equalToConstant: 176).isActive = true
+        let save = button("Save") { me in
+            let name = azureResourceName(value: resource.stringValue)
+            let value = azureKey.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, !value.isEmpty, value.utf8.allSatisfy({ (33...126).contains($0) }),
+                  Keychain.write("azure", value) else {
+                let alert = NSAlert()
+                alert.messageText = "Couldn’t save Azure credentials"
+                alert.informativeText = "Check your resource name, API key and Keychain access."
+                alert.runModal()
+                return
+            }
+            me.settings.azureResource = name
+            me.settings.save()
+            resource.stringValue = name
+            azureKey.stringValue = ""
+            azureKey.placeholderString = "Saved in Keychain"
+        }
+        let remove = button("Remove") { me in
+            Keychain.delete("azure")
+            resource.stringValue = ""
+            azureKey.stringValue = ""
+            azureKey.placeholderString = "Azure API key"
+            me.settings.azureResource = nil
+            speech.selectItem(at: 1)
+            me.speechChanged(speech)
+        }
+        stack.addArrangedSubview(row("Azure key", NSStackView(views: [azureKey, save, remove])))
 
         let editor = NSPopUpButton()
         editor.addItems(withTitles: ["Raw transcript", "Local Ollama", "Groq"])
@@ -432,11 +483,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         w.makeKeyAndOrderFront(nil)
     }
 
-    func windowWillClose(_ notification: Notification) { window = nil }
+    func windowWillClose(_ notification: Notification) {
+        buttons.removeAll()
+        window = nil
+    }
 
     private func row(_ label: String, _ view: NSView) -> NSView {
         let r = NSStackView(views: [NSTextField(labelWithString: label), view])
-        r.views[0].widthAnchor.constraint(equalToConstant: 90).isActive = true
+        r.views[0].widthAnchor.constraint(equalToConstant: 106).isActive = true
         return r
     }
 
@@ -459,6 +513,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if keys.choose(label) { settings.shortcut = label; settings.save(); message = label == "Off" ? "Shortcut off" : "Ready · \(label) to dictate" }
         else { message = "\(label) is in use by another app"; _ = keys.choose(settings.shortcut); sender.selectItem(withTitle: settings.shortcut) }
         refresh()
+    }
+    @objc private func speechChanged(_ sender: NSPopUpButton) {
+        settings.useAzure = sender.indexOfSelectedItem == 0
+        settings.save()
     }
     @objc private func editorChanged(_ sender: NSPopUpButton) {
         settings.editor = ["raw", "ollama", "groq"][max(0, sender.indexOfSelectedItem)]

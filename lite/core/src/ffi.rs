@@ -53,7 +53,12 @@ impl Engine {
 }
 
 #[derive(uniffi::Record)]
-pub struct Transcript { pub text: String, pub seconds: f64, pub finish_ms: u32, pub segments: u32 }
+pub struct Transcript { pub text: String, pub seconds: f64, pub finish_ms: u32, pub segments: u32, pub recognition_issue: String }
+
+#[uniffi::export]
+pub fn azure_resource_name(value: String) -> String {
+    crate::azure::resource_name(&value).unwrap_or_default()
+}
 
 /// One take. Feed 20 ms frames of 16 kHz mono PCM16, then finish or cancel.
 #[derive(uniffi::Object)]
@@ -65,6 +70,12 @@ impl Dictation {
     pub fn new(engine: Arc<Engine>, listener: Option<Arc<dyn TextListener>>) -> Arc<Self> {
         let preview: Option<session::Preview> = listener.map(|l| Box::new(move |t: &str| l.on_text(t.to_string())) as session::Preview);
         Arc::new(Dictation { inner: Mutex::new(Some(session::Session::new(engine.asr.clone(), preview))) })
+    }
+
+    pub fn use_azure(&self, resource: String, key: String) {
+        if let Some(s) = self.inner.lock().unwrap().as_mut() {
+            if let Some(azure) = crate::azure::Azure::new(&resource, key) { s.use_azure(azure); }
+        }
     }
 
     /// Accepts any number of samples; returns the meter level of the last frame.
@@ -88,7 +99,7 @@ impl Dictation {
     pub fn finish(&self) -> Result<Transcript, CoreError> {
         let s = self.inner.lock().unwrap().take().ok_or(CoreError::Cancelled)?;
         let t = s.finish().map_err(fail)?;
-        Ok(Transcript { text: t.text, seconds: t.seconds, finish_ms: t.finish_ms, segments: t.segments })
+        Ok(Transcript { text: t.text, seconds: t.seconds, finish_ms: t.finish_ms, segments: t.segments, recognition_issue: t.recognition_issue })
     }
 
     pub fn cancel(&self) { self.inner.lock().unwrap().take(); }

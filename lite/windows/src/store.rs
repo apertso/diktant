@@ -15,6 +15,8 @@ pub const DEFAULT_RELAY: &str = match option_env!("DIKTANT_RELAY_URL") { Some(u)
 pub struct Settings {
     pub shortcut: String,
     pub device: String,
+    pub use_azure: bool,
+    pub azure_resource: String,
     /// "raw", "ollama" or "groq". Lite defaults to raw dictation.
     pub editor: String,
     pub bar: bool,
@@ -30,6 +32,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             shortcut: "Ctrl + Win".into(), device: "System default".into(), editor: "raw".into(), bar: true,
+            use_azure: true, azure_resource: String::new(),
             dictionary: BTreeMap::new(), check_updates: true, relay: DEFAULT_RELAY.into(), sync_groq: false, skipped_build: 0,
         }
     }
@@ -49,6 +52,11 @@ fn write_atomic(path: &PathBuf, data: &[u8]) -> std::io::Result<()> {
 }
 
 impl Settings {
+    pub fn azure(&self) -> Option<diktant_core::azure::Azure> {
+        if !self.use_azure || self.azure_resource.is_empty() { return None; }
+        diktant_core::azure::Azure::new(&self.azure_resource, read_secret("azure")?)
+    }
+
     pub fn load() -> Settings {
         std::fs::read_to_string(config_dir().join("settings.json")).ok()
             .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()

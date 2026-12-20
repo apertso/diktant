@@ -2,7 +2,7 @@
 
 import math
 import re
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Event
@@ -12,9 +12,11 @@ import numpy as np
 import sounddevice as sd
 from PySide6.QtCore import QThread, Signal
 
+from cloud_keys import CloudError
 from editing import clean
 from smart import GroqReview, polish_message, polish_note
 from speech import FRAMES_PER_SECOND, LIMIT, RATE, SAMPLES, Session, load_asr
+from . import azure_speech
 
 
 def substitute(text, words):
@@ -122,6 +124,7 @@ class Take:
     discard: Event = field(default_factory=Event)
     stopped_at: float | None = None
     audio: bytearray | None = field(default=None, repr=False)
+    azure_resource: str = ""
 
     def request_stop(self):
         if self.stopped_at is None:
@@ -142,6 +145,8 @@ class Draft:
     delivery_issue: str = ""
     recording: Path | None = None
     recording_issue: str = ""
+    recognition: str = "GigaAM"
+    recognition_issue: str = ""
 
     @property
     def available_recording(self):
@@ -156,7 +161,7 @@ class Draft:
 
     @property
     def history_note(self):
-        notes = self.delivery_issue, self.recording_issue, self.fallback_note, self.edit_summary
+        notes = self.delivery_issue, self.recording_issue, self.recognition_issue, self.fallback_note, self.edit_summary
         return " · ".join(filter(None, notes))
 
     def cancel_review(self):
@@ -180,20 +185,30 @@ class Draft:
 
 
 def record(model, take, opened, progress, finishing, stream_factory=sd.RawInputStream):
-    with closing(Session(model)) as session:
+    with ExitStack() as stack:
+        local = stack.enter_context(closing(Session(model))) if model is not None or not take.azure_resource else None
+        azure = None
+        pcm = take.audio
+        count = 0
         lost = False
         with stream_factory(**input_options(take.device)) as stream:
             opened()
-            while not take.stop.is_set() and session.count < LIMIT:
+            if take.azure_resource and not take.discard.is_set():
+                azure = stack.enter_context(closing(azure_speech.Recognition(take.azure_resource, take.discard)))
+                if pcm is None:
+                    pcm = bytearray()  # Volatile only. Saving recordings is independent.
+            while not take.stop.is_set() and count < LIMIT:
                 data, overflow = stream.read(SAMPLES)
                 lost |= overflow
-                if take.audio is not None:
-                    take.audio.extend(data)
-                session.add(bytes(data))
-                if session.count % 2 == 0:
+                if pcm is not None:
+                    pcm.extend(data)
+                if local:
+                    local.add(bytes(data))
+                count += 1
+                if count % 2 == 0:
                     samples = np.frombuffer(data, dtype="<i2").astype(np.float32)
                     rms = float(np.sqrt(np.mean(samples * samples)))
-                    progress(session.count / FRAMES_PER_SECOND, min(1.0, math.log1p(rms / 90) / 3.8))
+                    progress(count / FRAMES_PER_SECOND, min(1.0, math.log1p(rms / 90) / 3.8))
             stopped = take.stopped_at if take.stopped_at is not None else perf_counter()
             finishing()
         if take.discard.is_set():
@@ -202,7 +217,24 @@ def record(model, take, opened, progress, finishing, stream_factory=sd.RawInputS
         if take.cleanup == "Groq (cloud)" and not lost:
             review = GroqReview(stopped)
             review.client.preconnect(stopped, take.discard)
-        text, _ = session.finish()
+        text = recognition_issue = ""
+        recognition = "GigaAM"
+        if azure and pcm and not lost:
+            text, recognition_issue = azure.finish(pcm, stopped)
+            if take.discard.is_set():
+                return None
+            if text:
+                recognition = azure_speech.MODEL
+        if not text:
+            if not local:
+                if recognition_issue:
+                    raise CloudError(recognition_issue)
+                return None
+            text, _ = local.finish()
+            if recognition_issue:
+                if not text:
+                    raise CloudError(recognition_issue)
+                recognition_issue += " · Used GigaAM"
         if not text or take.discard.is_set():
             return None
         notice = edit_summary = ""
@@ -235,8 +267,8 @@ def record(model, take, opened, progress, finishing, stream_factory=sd.RawInputS
                 result, notice = polish_message(result, discard=take.discard)
         if take.discard.is_set():
             return None
-        draft = Draft(substitute(result, take.terms), text, session.count / FRAMES_PER_SECOND,
-                      lost, notice, edit_summary)
+        draft = Draft(substitute(result, take.terms), text, count / FRAMES_PER_SECOND,
+                      lost, notice, edit_summary, recognition=recognition, recognition_issue=recognition_issue)
         if review and review.job is not None:
             draft.review = review
             draft.review_terms = take.terms
@@ -277,5 +309,7 @@ class Recorder(QThread):
             self.result.emit(draft, "" if draft else "No speech detected")
         except sd.PortAudioError:
             self.result.emit(None, "Check microphone in Settings")
+        except CloudError as exc:
+            self.result.emit(None, str(exc))
         except Exception:  # noqa: BLE001 - always return to idle, including native decoder errors
             self.result.emit(None, "Couldn’t transcribe. Try again.")

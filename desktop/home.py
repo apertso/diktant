@@ -23,13 +23,14 @@ from PySide6.QtWidgets import (
 import groq_editor
 from cloud_keys import CloudError
 
-from . import recordings
+from . import azure_speech, recordings
 from .art import GREEN, INK, MUTED, EmptyArt, icon, landscape, logo
 from .controls import FIELD_WIDTH, ActionMenu, Combo, Divider, RowText, Switch
 from .windows import KEYS
 
 # Keep stored identifiers stable across changes to the displayed editor names.
 DEFAULT_CLEANUP = "Polished"
+DEFAULT_RECOGNIZER = "azure"
 CLEANUP_MODES = {
     "Polished": "On-device AI",
     "Groq (cloud)": "Groq (cloud)",
@@ -267,14 +268,20 @@ class TitleBar(QWidget):
 
 class CloudSettings(QWidget):
     removed = Signal()
+    saved = Signal()
 
-    def __init__(self, keys, url):
+    def __init__(self, keys, url, resource=None):
         super().__init__()
         self.keys = keys
+        self.resource = resource
+        self.available = False
         row = box(self, horizontal=True, margins=(0, 4, 0, 12), gap=22)
         info = box(gap=4)
         info.addStretch()
-        info.addWidget(label(f"{keys.name} API key", 15, INK, True))
+        title = "Azure resource and API key" if resource is not None else f"{keys.name} API key"
+        info.addWidget(label(title, 15, INK, True))
+        if resource is not None:
+            info.addWidget(wrapped("Use the resource name or paste your Foundry project URL.", 13, MUTED))
         self.status = wrapped("", 13, MUTED)
         info.addWidget(self.status)
         self.error = wrapped("", 13, "#97432f")
@@ -284,6 +291,12 @@ class CloudSettings(QWidget):
         row.addLayout(info, 1)
 
         controls = box(gap=5)
+        if resource is not None:
+            self.endpoint = QLineEdit(resource)
+            self.endpoint.setFixedSize(FIELD_WIDTH, 38)
+            self.endpoint.setAccessibleName("Azure resource name or project URL")
+            self.endpoint.setPlaceholderText("Resource name or project URL")
+            controls.addWidget(self.endpoint)
         self.key = QLineEdit()
         self.key.setFixedSize(FIELD_WIDTH, 38)
         self.key.setAccessibleName(f"{keys.name} API key")
@@ -293,8 +306,9 @@ class CloudSettings(QWidget):
         actions = box(horizontal=True, gap=4)
         actions.addWidget(button("Get API key", action=lambda: QDesktopServices.openUrl(QUrl(url))))
         actions.addStretch()
+        local = "GigaAM" if resource is not None else CLEANUP_MODES[DEFAULT_CLEANUP]
         self.remove = button("Remove", action=self.remove_key, style="quiet",
-                             tip=f"Remove key and switch to {CLEANUP_MODES[DEFAULT_CLEANUP]}")
+                             tip=f"Remove key and switch to {local}")
         actions.addWidget(self.remove)
         self.save = button("Save key", action=self.save_key, style="primary")
         actions.addWidget(self.save)
@@ -306,6 +320,9 @@ class CloudSettings(QWidget):
 
     def refresh(self):
         self.key.clear()
+        self.available = False
+        if self.resource is not None:
+            self.endpoint.setText(self.resource)
         self.error.hide()
         try:
             saved = bool(self.keys.saved_key())
@@ -315,21 +332,33 @@ class CloudSettings(QWidget):
             return
         self.remove.setVisible(saved)
         self.key.setPlaceholderText("Replace saved key" if saved else f"Paste {self.keys.name} API key")
-        if saved:
-            self.status.setText("Key saved in Windows Credential Manager. Falls back to the original transcript.")
+        fallback = "GigaAM" if self.resource is not None else "the original transcript"
+        if self.resource == "" and (saved or self.keys.environment_key()):
+            self.status.setText("Using GigaAM. Enter the resource and save its Azure key to enable cloud recognition.")
+        elif saved:
+            self.available = True
+            self.status.setText(f"Key saved in Windows Credential Manager. Falls back to {fallback}.")
         elif self.keys.environment_key():
+            self.available = True
             self.status.setText(f"Using {self.keys.variable}. Saving a key here overrides it in Diktant.")
         else:
-            self.status.setText("Using the original transcript until you save a key in Windows Credential Manager.")
+            self.status.setText(f"Using {fallback} until you save a key in Windows Credential Manager.")
 
     def save_key(self):
         try:
+            if self.resource is not None:
+                resource = azure_speech.resource_name(self.endpoint.text())
+                if not resource:
+                    raise CloudError("Enter an Azure resource name or a valid Foundry project URL.")
             self.keys.save_key(self.key.text())
+            if self.resource is not None:
+                self.resource = resource
         except CloudError as exc:
             self.error.setText(str(exc))
             self.error.show()
             return
         self.refresh()
+        self.saved.emit()
 
     def remove_key(self):
         try:
@@ -342,6 +371,8 @@ class CloudSettings(QWidget):
 
     def hideEvent(self, event):
         self.key.clear()
+        if self.resource is not None:
+            self.endpoint.setText(self.resource)
         super().hideEvent(event)
 
 
@@ -766,14 +797,49 @@ class Home(QWidget):
             self.words.addWidget(Divider())
         self.words.addStretch()
 
+    @property
+    def azure_resource(self):
+        if self.recognizer.currentData() == "azure" and self.azure_settings.available:
+            return self.azure_settings.resource
+        return ""
+
+    def privacy(self):
+        azure = bool(self.azure_resource)
+        groq = self.cleanup.currentData() == "Groq (cloud)"
+        self.privacy_icon.setPixmap(icon("cloud" if azure or groq else "shield", GREEN).pixmap(
+            QSize(18, 18), self.devicePixelRatioF()))
+        if azure:
+            self.privacy_text.setText("Azure + Groq" if groq else "Azure · Cloud")
+        else:
+            self.privacy_text.setText("Groq · Cloud" if groq else "On-device")
+
+    def recognition_changed(self):
+        azure = self.recognizer.currentData() == "azure"
+        self.recognition_help.setText(
+            "Azure supports 65 languages and detects yours automatically. Audio goes to Microsoft after Stop. "
+            "API charges may apply." if azure else
+            "GigaAM recognizes Russian and English on this PC. Audio stays on your device."
+        )
+        self.azure_settings.setVisible(azure)
+        if azure:
+            self.azure_settings.refresh()
+        self.privacy()
+
+    def azure_saved(self):
+        self.privacy()
+        self.changed.emit()
+
+    def azure_removed(self):
+        self.azure_settings.resource = ""
+        self.recognizer.setCurrentIndex(self.recognizer.findData("gigaam"))
+        self.changed.emit()
+
     def cleanup_changed(self):
         mode = self.cleanup.currentData()
         cloud = mode == "Groq (cloud)"
-        self.privacy_icon.setPixmap(icon("cloud" if cloud else "shield", GREEN).pixmap(
-            QSize(18, 18), self.devicePixelRatioF()))
-        self.privacy_text.setText("Groq · Cloud" if cloud else "On-device")
+        self.privacy()
         self.cleanup_help.setText({
-            "Polished": "Ollama makes your message more concise with Gemma 4 in both languages and LFM3 "
+            "Polished": "Ollama makes your message more concise with Gemma 4 and uses LFM3 "
                         "for likely Russian self-corrections. This can take a few seconds.",
             "Groq (cloud)": "Groq receives the transcript for editing with Qwen 3.8 27B. "
                             "Diktant aims for one second. "
@@ -814,7 +880,7 @@ class Home(QWidget):
         pane.addWidget(Divider())
 
         self.microphone = Combo(["System default"] + list(devices), options["device"], "Microphone")
-        setting("Microphone", "Diktant detects English and Russian automatically.", self.microphone)
+        setting("Microphone", "Choose the input for dictation.", self.microphone)
         self.prepare = Switch("Prepare microphone for faster starts", options.get("prepare", True))
         setting(
             "Prepare microphone for faster starts",
@@ -836,8 +902,24 @@ class Home(QWidget):
         storage.addWidget(self.recordings_warning)
         pane.addWidget(Divider())
 
-        self.groq_settings = CloudSettings(groq_editor.keys, "https://console.groq.com/keys")
         self.cleanup = Combo([], "", "Text cleanup")
+        self.recognizer = Combo([], "", "Speech recognition")
+        self.recognizer.addItem("Azure MAI 2.5 Clean (cloud)", "azure")
+        self.recognizer.addItem("GigaAM v4 (on device)", "gigaam")
+        mode = options.get("recognizer", DEFAULT_RECOGNIZER)
+        self.recognizer.setCurrentIndex(0 if mode == "azure" else 1)
+        self.recognition_help = wrapped("", 13, MUTED)
+        setting("Speech recognition", "", self.recognizer).addWidget(self.recognition_help)
+        self.azure_settings = CloudSettings(azure_speech.keys, "https://ai.azure.com/",
+                                            azure_speech.resource_name(options.get("azureResource") or ""))
+        pane.addWidget(self.azure_settings)
+        self.azure_settings.saved.connect(self.azure_saved)
+        self.azure_settings.removed.connect(self.azure_removed)
+        self.recognizer.currentIndexChanged.connect(self.recognition_changed)
+        self.recognition_changed()
+        pane.addWidget(Divider())
+
+        self.groq_settings = CloudSettings(groq_editor.keys, "https://console.groq.com/keys")
         for mode, title in CLEANUP_MODES.items():
             self.cleanup.addItem(title, mode)
         # Retired modes always return to local editing, never to another provider.
@@ -864,7 +946,7 @@ class Home(QWidget):
         startup.addWidget(self.startup_warning)
         pane.addWidget(Divider())
 
-        for combo in (self.shortcut, self.microphone, self.cleanup):
+        for combo in (self.shortcut, self.microphone, self.recognizer, self.cleanup):
             combo.activated.connect(lambda _: self.changed.emit())
         self.bar.toggled.connect(self.changed)
         self.prepare.toggled.connect(self.changed)

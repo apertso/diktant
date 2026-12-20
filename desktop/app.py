@@ -12,7 +12,7 @@ from .art import GREEN, MUTED, icon, logo
 from .bar import FloatingBar
 from .controls import ActionMenu
 from .engine import Loader, Microphone, Recorder, Take, devices
-from .home import DEFAULT_CLEANUP, Home
+from .home import DEFAULT_CLEANUP, DEFAULT_RECOGNIZER, Home
 from .windows import (
     CTRL_WIN,
     KEYS,
@@ -43,6 +43,8 @@ class Desktop(QObject):
             "key": self.settings.value("key", next(iter(KEYS))),
             "device": self.settings.value("device", "System default"),
             "cleanup": self.settings.value("cleanup", DEFAULT_CLEANUP),
+            "recognizer": self.settings.value("recognizer", DEFAULT_RECOGNIZER),
+            "azureResource": self.settings.value("azureResource", ""),
             "bar": self.settings.value("bar", True, type=bool),
             "prepare": self.settings.value("prepare", True, type=bool),
             "saveRecordings": self.settings.value("saveRecordings", False, type=bool),
@@ -122,9 +124,12 @@ class Desktop(QObject):
         self.model = model
         if self.closing:
             return
-        self.set_stage("idle" if model is not None else "failed")
-        if model is None:
-            self.notice("Model missing. Run diktant.cmd --setup")
+        self.set_stage(self.ready_stage())
+        if self.stage == "failed":
+            self.notice("Configure Azure in Settings or run diktant.cmd --setup")
+
+    def ready_stage(self):
+        return "idle" if self.model is not None or self.home.azure_resource else "failed"
 
     def configure(self):
         label = self.home.shortcut.currentText()
@@ -153,7 +158,10 @@ class Desktop(QObject):
         if self.stage in ("loading", "idle", "failed"):
             self.microphone.prepare(self.devices.get(self.home.microphone.currentText()), prepare)
         self.settings.setValue("cleanup", self.home.cleanup.currentData())
-        self.settings.remove("recognizer")
+        self.settings.setValue("recognizer", self.home.recognizer.currentData())
+        self.settings.setValue("azureResource", self.home.azure_settings.resource)
+        if self.stage in ("idle", "failed") and self.stage != self.ready_stage():
+            self.set_stage(self.ready_stage())
         self.settings.setValue("terms", json.dumps(self.home.terms, ensure_ascii=False))
         self.settings.setValue("bar", self.bar.show_idle)
 
@@ -219,6 +227,7 @@ class Desktop(QObject):
                 self.home.cleanup.currentData(),
                 self.home.terms.copy(),
                 audio=bytearray() if self.home.save_recordings.isChecked() else None,
+                azure_resource=self.home.azure_resource,
             )
             self.worker = Recorder(self.model, self.take, self.microphone)
             self.worker.opened.connect(self.opened)
@@ -317,7 +326,8 @@ class Desktop(QObject):
                 self.clipboard_deadline = min(monotonic() + 0.2, self.deadline)
             self.final = None
             return
-        self.done("Draft inserted · Check Home" if self.draft.review else self.draft.fallback_note)
+        self.done("Draft inserted · Check Home" if self.draft.review else
+                  self.draft.recognition_issue or self.draft.fallback_note)
 
     def undelivered(self, reason):
         self.draft.delivery_issue = f"Not inserted · {reason}"
@@ -343,7 +353,7 @@ class Desktop(QObject):
             if self.draft:
                 self.home.add_entry(self.draft)
         self.initial = self.final = self.draft = self.take = None
-        self.set_stage("idle")
+        self.set_stage(self.ready_stage())
         if message and message != "Cancelled":
             self.notice(message)
 

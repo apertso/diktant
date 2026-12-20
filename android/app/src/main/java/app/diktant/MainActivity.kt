@@ -46,6 +46,9 @@ class MainActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         ui = Screen(this)
+        ui.recognition.setOnClickListener {
+            Recognition(this).show(this) { idle("Speech settings saved") }
+        }
         ui.floating.setOnClickListener {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
                 requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 72)
@@ -148,7 +151,7 @@ class MainActivity : Activity() {
             "\n\nOn HyperOS, leave Diktant in Recents. If the mic disappears, try App info → Power → No restrictions. This can use more battery." else ""
         android.app.AlertDialog.Builder(this)
             .setTitle(heading)
-            .setMessage(instructions + tip + "\n\nDiktant skips password fields, never taps Send and keeps audio on this phone.")
+            .setMessage(instructions + tip + "\n\nDiktant skips password fields and never taps Send. The floating mic uses your speech settings. With Azure configured and selected, audio goes to Microsoft after Stop.")
             .setPositiveButton("Accessibility") { _, _ ->
                 try { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                 catch (_: ActivityNotFoundException) { startActivity(Intent(Settings.ACTION_SETTINGS)) }
@@ -170,7 +173,7 @@ class MainActivity : Activity() {
                 failure = !ready
                 missing = (loaded.exceptionOrNull() as? ModelMissing)?.bytes ?: 0L
                 if (missing > 0) {
-                    ui.idle(Notebook.page != null, false, "Download GigaAM once (${mb(missing)}). Speech then stays on this phone.", download = true)
+                    ui.idle(Notebook.page != null, false, "Download GigaAM once (${mb(missing)}) for offline recognition and fallback.", download = true)
                     return@runOnUiThread
                 }
                 idle(when {
@@ -185,7 +188,7 @@ class MainActivity : Activity() {
 
     private fun idle(message: String) {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        ui.idle(Notebook.page != null,ready,message,failure)
+        ui.idle(Notebook.page != null, ready, message, retry = failure && missing == 0L, download = missing > 0L)
         actions()
     }
 
@@ -283,7 +286,7 @@ class MainActivity : Activity() {
         recorder.execute {
             var reading = true
             try {
-                Take { text -> active { ui.showPartial(text) } }.use { take ->
+                Take(Recognition(this)) { text -> active { ui.showPartial(text) } }.use { take ->
                     source(capture, take, {
                         active { if (!capture.stopped) ui.status.text = "Listening · Tap Stop when finished" }
                     }, { rms ->
@@ -306,8 +309,9 @@ class MainActivity : Activity() {
                                 else "No speech detected. Try again.")
                         } else {
                             Notebook.save()
-                            display(Page(result.raw,result.text), if (capture.count >= LIMIT)
-                                "5-minute limit reached · Draft ready" else "Tap the text to edit")
+                            display(Page(result.raw,result.text), result.issue.ifEmpty {
+                                if (capture.count >= LIMIT) "5-minute limit reached · Draft ready" else "Tap the text to edit"
+                            })
                         }
                         updates.installWhenIdle()
                     }

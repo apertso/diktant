@@ -18,8 +18,9 @@ def snapshot(entries, limit):
             "recording": str(path) if (path := draft.available_recording) else None,
             "recording_issue": draft.recording_issue,
             "original": draft.original,
-            "recognition": "GigaAM",
-            "gigaam": draft.original,
+            "recognition": draft.recognition,
+            "recognition_issue": draft.recognition_issue,
+            "gigaam": draft.original if draft.recognition == "GigaAM" else None,
             "text": draft.text,
             "paste_sent": not (draft.lost or draft.delivery_issue),
             "issue": "Audio lost" if draft.lost else draft.delivery_issue,
@@ -48,6 +49,7 @@ def serve(conn, desktop):
             if command == [b"status"]:
                 data = {
                     "ready": desktop.stage == "idle" and not desktop.paste.pending,
+                    "recognition": "Azure MAI 2.5 Clean" if home.azure_resource else "GigaAM",
                     "save_recordings": home.save_recordings.isChecked(),
                 }
                 conn.write(json.dumps(data).encode("ascii") + b"\n")

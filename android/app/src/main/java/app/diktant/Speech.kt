@@ -59,13 +59,15 @@ internal object Engine {
 
 internal const val FRAME = 320
 internal const val LIMIT = 300 * 50
-internal data class Draft(val raw: String, val text: String, val segments: Int)
+internal data class Draft(val raw: String, val text: String, val segments: Int, val issue: String)
 
 /**
  * One take on the shared core segmenter. Capture may start before the model
  * has loaded; frames wait in memory until the engine is ready.
  */
-internal class Take(private val preview: (String) -> Unit = {}) : Closeable {
+internal class Take(recognition: Recognition? = null, private val preview: (String) -> Unit = {}) : Closeable {
+    private val configured = recognition?.configured == true
+    private val azure = recognition?.credentials()
     private var dictation: Dictation? = null
     private val waiting = ArrayList<ShortArray>()
     private val listener = object : TextListener { override fun onText(text: String) = preview(text) }
@@ -75,6 +77,7 @@ internal class Take(private val preview: (String) -> Unit = {}) : Closeable {
         val engine = Engine.core ?: return null
         return Dictation(engine, listener).also { d ->
             dictation = d
+            azure?.let { (name, key) -> d.useAzure(name, key) }
             waiting.forEach { d.add(it.asList()) }
             waiting.clear()
         }
@@ -90,7 +93,8 @@ internal class Take(private val preview: (String) -> Unit = {}) : Closeable {
         val d = open() ?: error("Speech model unavailable")
         val t = d.finish()
         val raw = t.text.trim()
-        return Draft(raw, Editing.clean(raw).ifBlank { raw }, t.segments.toInt())
+        val issue = if (configured && azure == null) "Check Azure key · Used GigaAM" else t.recognitionIssue
+        return Draft(raw, Editing.clean(raw).ifBlank { raw }, t.segments.toInt(), issue)
     }
 
     override fun close() {

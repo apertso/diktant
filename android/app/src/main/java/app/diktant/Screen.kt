@@ -140,6 +140,9 @@ internal class Screen(private val a: Activity) {
     private val count = label("",13,muted)
     private val idle = col()
     private val idleTitle = label("Loading speech model…",23,ink,true)
+    private val speechHelp = label("",15,muted)
+    val recognition = button("Speech settings",14)
+    private val recognizer get() = if (Recognition(a).configured) "Azure MAI 2.5" else "GigaAM · Offline"
     private val meter = Wave(a,true)
     private val timer = label("00:00",32,green,true)
     private val live = col()
@@ -200,11 +203,10 @@ internal class Screen(private val a: Activity) {
             setPadding(dp(11),0,0,0)
             letterSpacing = -.025f
         })
-        header.addView(label("Offline",13,green,true).apply {
-            icon(R.drawable.shield,green,16)
-            background = surface(mint,17)
+        header.addView(recognition.apply {
+            style("Speech settings",0,mint,green,true)
             setPadding(dp(12),0,dp(12),0)
-        },WRAP_CONTENT,dp(34))
+        },WRAP_CONTENT,dp(46))
         root.addView(header,MATCH_PARENT,dp(71))
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             floatingTools.fill(floating,1.35f)
@@ -230,7 +232,7 @@ internal class Screen(private val a: Activity) {
             setPadding(0,dp(22),0,dp(9))
             letterSpacing = -.02f
         })
-        idle.addView(label("Speak in Russian, English or both.\nYour words stay on this phone.",15,muted).apply {
+        idle.addView(speechHelp.apply {
             setLineSpacing(dp(3).toFloat(),1f)
             setPadding(0,0,0,dp(36))
         })
@@ -270,6 +272,7 @@ internal class Screen(private val a: Activity) {
     }
 
     fun downloading(what: String) {
+        recognition.isEnabled = false
         primary.style("Cancel",0,Color.rgb(227,232,224),ink)
         primary.isEnabled = true
         primary.alpha = 1f
@@ -279,6 +282,10 @@ internal class Screen(private val a: Activity) {
     }
 
     fun idle(hasDraft: Boolean, ready: Boolean, message: String, retry: Boolean = false, download: Boolean = false) {
+        recognition.isEnabled = ready || retry || download
+        speechHelp.text = if (Recognition(a).configured)
+            "Speak in any supported language.\nAzure receives audio after Stop."
+        else "GigaAM runs on this phone.\nChoose Azure for multilingual dictation."
         floating.isEnabled = true
         recover.isEnabled = true
         idle.show(!hasDraft)
@@ -293,7 +300,7 @@ internal class Screen(private val a: Activity) {
         editor.show(hasDraft)
         tools.show(hasDraft)
         heading.text = "Transcript"
-        count.text = if (hasDraft) "" else "RU  +  EN"
+        count.text = if (hasDraft) "" else recognizer
         secondary.show(hasDraft)
         gap.show(hasDraft)
         status.text = message
@@ -309,6 +316,7 @@ internal class Screen(private val a: Activity) {
     }
 
     fun record() {
+        recognition.isEnabled = false
         floating.isEnabled = false
         recover.isEnabled = false
         editor.clearFocus()
@@ -320,7 +328,7 @@ internal class Screen(private val a: Activity) {
         scroll.show(false)
         preview.text = ""
         heading.text = "Recording"
-        count.text = "RU  +  EN"
+        count.text = recognizer
         timer.text = "00:00"
         meter.reset()
         secondary.show(true)
@@ -340,6 +348,7 @@ internal class Screen(private val a: Activity) {
     }
 
     fun showPartial(text: String) {
+        if (Recognition(a).configured) heading.text = "Local preview"
         scroll.show(true)
         preview.text = text
         scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }

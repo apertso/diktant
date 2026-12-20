@@ -1,14 +1,18 @@
 # Diktant
 
-Offline dictation for Russian and English, even in the same sentence.
+**Multilingual voice typing for Windows, Android and macOS.**
 
-Press a shortcut, speak, and the text appears at your cursor. Switch languages mid-sentence, as in «Напиши Алексу, что meeting переносится на Friday».
+Press a shortcut or tap the mic. Speak, switch languages mid-sentence, then stop to insert the text at your cursor.
 
-![Dictating a mixed Russian and English sentence into a text field on Windows](demo.gif)
+We chose **Microsoft MAI-Transcribe 2.5 Clean on Azure** as the default for its accuracy in our dictation tests. It detects the language automatically, supports [65 languages](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/mai-transcribe) and removes fillers as it transcribes.
 
-- **Local recognition.** [GigaAM v4](https://github.com/salute-developers/GigaAM) runs on your CPU. No account and no audio uploads.
-- **Safe insertion.** Text goes only into the field where you started. If focus moves, Diktant offers Copy instead. It never presses Send and restores your clipboard.
-- **Optional cleanup.** Fix punctuation, false starts and self-corrections on your device with Ollama, or with Groq using your own key. The original transcript is always kept.
+[![Diktant inserting a message in Spanish and English at the cursor](demo.gif)](demo.gif)
+
+To use Azure, open **Settings** on desktop or **Speech settings** on Android. Enter your Azure resource name or Foundry project URL and your API key. Azure charges may apply.
+
+- **Offline option.** [GigaAM v4](https://github.com/salute-developers/GigaAM) runs locally and takes over if Azure is unavailable or unconfigured. It supports fewer languages.
+- **Safe insertion.** Diktant checks the active field on Windows and Android and the active app on macOS. It never presses Send.
+- **Optional editing.** Use Ollama or Groq on desktop or edit on-device on Android. The original transcript stays available.
 
 **[Build from source](#build-from-source)** · [Benchmarks](golden/results/README.md)
 
@@ -20,9 +24,10 @@ Press a shortcut, speak, and the text appears at your cursor. Switch languages m
 
 ## Privacy
 
-- **Audio stays on your device.** Recognition, history and your dictionary are all local.
-- **Groq is opt-in.** If you turn on Groq cleanup, only the current transcript is sent to Groq, together with the editing instructions. Audio is never sent.
-- **Other connections:** downloading the speech model once, checking for updates, and optional key sync. Key sync stores provider keys end-to-end encrypted, and the relay can't read them.
+- **Azure** receives audio after you stop. Cancel before stopping to discard the recording.
+- **Groq** receives the transcript and editing instructions only when you select Groq cleanup. It receives no audio.
+- **Local dictation** uses GigaAM with local editing or editing turned off. Native apps download GigaAM for offline use and fallback.
+- **Storage and sync.** History, dictionaries and optional Windows recordings stay on your device. Set up Azure separately on each device. Optional desktop sync covers only the Groq key. Apps also connect for model downloads and updates.
 
 ## Development
 
@@ -73,6 +78,6 @@ cargo run --release -p diktant-core --example transcribe -- <model-dir> sample.w
 
 ### Contributing
 
-Bug reports and pull requests are welcome, especially from people who mix Russian and English. The most useful report shows what you said and what Diktant produced. Please anonymize names and numbers.
+Bug reports and pull requests are welcome. Tell us which languages and recognizer you used, what you said and what Diktant produced. Please anonymize names and numbers.
 
 Diktant is [MIT licensed](LICENSE). Downloaded models keep their own licenses.

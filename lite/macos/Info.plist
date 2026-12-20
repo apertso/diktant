@@ -21,6 +21,6 @@
     <key>LSUIElement</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Diktant Lite uses the microphone when you start dictation. Audio is transcribed on this Mac.</string>
+    <string>Diktant records when you start dictation. Configured Azure recognition sends audio to Microsoft after Stop. GigaAM transcribes on this Mac.</string>
 </dict>
 </plist>

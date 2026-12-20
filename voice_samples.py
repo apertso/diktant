@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import closing
+from hashlib import sha256
 import io
 import json
 from pathlib import Path
@@ -10,9 +11,9 @@ import wave
 import sounddevice as sd
 from PySide6.QtCore import QSettings
 
+from benchmark_asr import load_reviews, score, summary
 from desktop.engine import devices, input_options
 from diktant import playback
-from golden import errors, tokens
 from speech import FRAMES_PER_SECOND, RATE, SAMPLES, Session, load_asr
 
 FOLDER = Path(__file__).resolve().parent / "voice-samples"
@@ -100,23 +101,22 @@ def compare(folder):
     if not paths:
         raise SystemExit("Record samples with voice-samples.cmd first.")
     model = load_asr()
+    reviews = load_reviews(folder)
     rows = []
     for path in paths:
         reference = path.with_suffix(".txt").read_text(encoding="utf-8").strip()
         with closing(Session(model)) as session:
             playback(session, path, realtime=False)
             text, _ = session.finish()
-        words = tokens(reference)
-        count = errors(words, tokens(text))
-        rows.append(dict(clip=path.name, reference=reference, gigaam=text, words=len(words), gigaam_errors=count))
-        print(f"{path.name}  GigaAM {count} errors", flush=True)
+        digest = sha256(path.read_bytes()).hexdigest()
+        result = score(digest, reference, text, reviews)
+        rows.append(dict(clip=path.name, sha256=digest, reference=reference, gigaam=text,
+                         gigaam_errors=result["raw_errors"], **result))
+        print(f"{path.name}  {result['meaning']}  {result['reason']}", flush=True)
     report = folder / "gigaam.json"
     report.write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"{len(rows)} clips. Details in {report}")
-    total = sum(r["words"] for r in rows)
-    if total:
-        count = sum(r["gigaam_errors"] for r in rows)
-        print(f"GigaAM: {count}/{total} word errors ({count / total:.1%})")
+    print(f"GigaAM  {summary(rows)}")
 
 
 if __name__ == "__main__":

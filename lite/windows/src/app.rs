@@ -7,6 +7,7 @@ use crate::install;
 use crate::store::{self, wide, Settings};
 use crate::ui::{self, BarView, Ui};
 use diktant_core::asr::GigaAm;
+use diktant_core::azure::{self, Azure};
 use diktant_core::editing::{self, Editor};
 use diktant_core::session::{Session, FRAME, LIMIT};
 use diktant_core::sync::{Change, Device, State as SyncState};
@@ -52,6 +53,7 @@ const KEYS: [(&str, u32, u32); 6] = [
     ("F9", 0, VK_F9 as u32),
 ];
 const EDITORS: [(&str, &str); 3] = [("raw", "Raw dictation"), ("ollama", "Ollama (local)"), ("groq", "Groq (cloud)")];
+const RECOGNIZERS: [&str; 2] = ["Azure MAI 2.5 Clean (cloud)", "GigaAM v4 (on device)"];
 
 // Control IDs
 const B_HOME: u16 = 100; const B_SETTINGS: u16 = 101; const B_SYNCTAB: u16 = 102;
@@ -60,6 +62,8 @@ const B_COPY_ORIG: u16 = 114; const B_UPDATE: u16 = 115; const B_LATER: u16 = 11
 const C_SHORTCUT: u16 = 120; const C_DEVICE: u16 = 121; const C_EDITOR: u16 = 122; const E_KEY: u16 = 123;
 const B_KEY_SAVE: u16 = 124; const B_KEY_DEL: u16 = 125; const X_BAR: u16 = 126; const X_STARTUP: u16 = 127;
 const X_UPDATES: u16 = 128; const B_CHECK: u16 = 129; const E_DICT: u16 = 130; const B_DICT: u16 = 131;
+const C_SPEECH: u16 = 132; const E_RESOURCE: u16 = 133; const E_AZURE: u16 = 134;
+const B_AZURE_SAVE: u16 = 135; const B_AZURE_DEL: u16 = 136;
 const E_RELAY: u16 = 140; const B_CREATE: u16 = 141; const E_INVITE: u16 = 142; const B_JOIN: u16 = 143;
 const B_INVITE: u16 = 144; const E_CODE: u16 = 145; const L_DEVICES: u16 = 146; const B_APPROVE: u16 = 147;
 const B_REVOKE: u16 = 148; const X_SYNC_GROQ: u16 = 149; const B_SYNC: u16 = 150; const B_LEAVE: u16 = 151;
@@ -114,6 +118,7 @@ struct Controls {
     update: HWND, update_btn: HWND, later: HWND,
     shortcut: HWND, warn: HWND, device: HWND, editor: HWND, key: HWND, key_state: HWND, bar: HWND, startup: HWND,
     updates: HWND, dict: HWND,
+    speech: HWND, resource: HWND, azure_key: HWND, azure_state: HWND,
     relay: HWND, sync_status: HWND, create: HWND, invite_in: HWND, join: HWND, invite: HWND, code: HWND,
     devices: HWND, approve: HWND, revoke: HWND, sync_groq: HWND, sync_now: HWND, leave: HWND,
 }
@@ -246,21 +251,30 @@ fn build(ui: &Ui, p: HWND) -> Controls {
     let warn = c("STATIC", "", st, 150, 86, 374, 18, 0);
     let s2 = c("STATIC", "Microphone", st, 16, 112, 120, 20, 0);
     let device = c("COMBOBOX", "", combo, 150, 108, 374, 300, C_DEVICE);
-    let s3 = c("STATIC", "Editing", st, 16, 148, 120, 20, 0);
-    let editor = c("COMBOBOX", "", combo, 150, 144, 220, 200, C_EDITOR);
-    let s4 = c("STATIC", "Groq key", st, 16, 184, 120, 20, 0);
-    let key = c("EDIT", "", edit | ES_PASSWORD as u32, 150, 180, 214, 26, E_KEY);
-    let key_save = c("BUTTON", "Save", btn, 370, 178, 74, 30, B_KEY_SAVE);
-    let key_del = c("BUTTON", "Remove", btn, 450, 178, 74, 30, B_KEY_DEL);
-    let key_state = c("STATIC", "", st, 150, 210, 374, 18, 0);
-    let bar = c("BUTTON", "Show floating bar", chk, 16, 238, 250, 24, X_BAR);
-    let startup = c("BUTTON", "Start with Windows", chk, 16, 264, 250, 24, X_STARTUP);
-    let updates = c("BUTTON", "Check for updates automatically", chk, 16, 290, 300, 24, X_UPDATES);
-    let check = c("BUTTON", "Check now", btn, 404, 288, 120, 30, B_CHECK);
-    let s5 = c("STATIC", "Dictionary, one entry per line:  heard = replacement", st, 16, 328, 508, 20, 0);
-    let dict = c("EDIT", "", WS_TABSTOP | WS_VSCROLL | ES_MULTILINE as u32 | ES_AUTOVSCROLL as u32 | ES_WANTRETURN as u32, 16, 350, 508, 190, E_DICT);
+    let speech_label = c("STATIC", "Speech recognition", st, 16, 148, 132, 20, 0);
+    let speech = c("COMBOBOX", "", combo, 150, 144, 374, 160, C_SPEECH);
+    let resource_label = c("STATIC", "Azure resource", st, 16, 182, 130, 20, 0);
+    let resource = c("EDIT", "", edit, 150, 178, 374, 26, E_RESOURCE);
+    let azure_label = c("STATIC", "Azure API key", st, 16, 216, 130, 20, 0);
+    let azure_key = c("EDIT", "", edit | ES_PASSWORD as u32, 150, 212, 214, 26, E_AZURE);
+    let azure_save = c("BUTTON", "Save", btn, 370, 210, 74, 30, B_AZURE_SAVE);
+    let azure_del = c("BUTTON", "Remove", btn, 450, 210, 74, 30, B_AZURE_DEL);
+    let azure_state = c("STATIC", "", st, 16, 244, 508, 38, 0);
+    let s3 = c("STATIC", "Editing", st, 16, 292, 120, 20, 0);
+    let editor = c("COMBOBOX", "", combo, 150, 288, 220, 200, C_EDITOR);
+    let s4 = c("STATIC", "Groq key", st, 16, 326, 120, 20, 0);
+    let key = c("EDIT", "", edit | ES_PASSWORD as u32, 150, 322, 214, 26, E_KEY);
+    let key_save = c("BUTTON", "Save", btn, 370, 320, 74, 30, B_KEY_SAVE);
+    let key_del = c("BUTTON", "Remove", btn, 450, 320, 74, 30, B_KEY_DEL);
+    let key_state = c("STATIC", "", st, 150, 352, 374, 18, 0);
+    let bar = c("BUTTON", "Show floating bar", chk, 16, 378, 240, 24, X_BAR);
+    let startup = c("BUTTON", "Start with Windows", chk, 268, 378, 250, 24, X_STARTUP);
+    let updates = c("BUTTON", "Check for updates automatically", chk, 16, 408, 300, 24, X_UPDATES);
+    let check = c("BUTTON", "Check now", btn, 404, 404, 120, 30, B_CHECK);
+    let s5 = c("STATIC", "Dictionary, one entry per line:  heard = replacement", st, 16, 444, 508, 20, 0);
+    let dict = c("EDIT", "", WS_TABSTOP | WS_VSCROLL | ES_MULTILINE as u32 | ES_AUTOVSCROLL as u32 | ES_WANTRETURN as u32, 16, 466, 508, 74, E_DICT);
     let dict_save = c("BUTTON", "Save dictionary", btn, 16, 548, 140, 30, B_DICT);
-    let ver = c("STATIC", &format!("Diktant Lite {} (build {}) · speech stays on this PC", diktant_core::VERSION, diktant_core::BUILD), st, 16, 600, 508, 20, 0);
+    let ver = c("STATIC", &format!("Diktant Lite {} (build {}) · multilingual voice typing", diktant_core::VERSION, diktant_core::BUILD), st, 16, 600, 508, 20, 0);
     // Sync
     let y1 = c("STATIC", "Optional. Syncs only the provider keys you select, end-to-end encrypted. The relay cannot read or recover them. Pairing never turns on cloud editing.", st, 16, 58, 508, 40, 0);
     let y2 = c("STATIC", "Relay", st, 16, 108, 100, 20, 0);
@@ -282,12 +296,13 @@ fn build(ui: &Ui, p: HWND) -> Controls {
     Controls {
         pages: [
             vec![status, toggle, model, progress, model_btn, l1, history, copy, copy_orig, detail, update, update_btn, later],
-            vec![s1, shortcut, warn, s2, device, s3, editor, s4, key, key_save, key_del, key_state, bar, startup, updates, check, s5, dict, dict_save, ver],
+            vec![s1, shortcut, warn, s2, device, speech_label, speech, resource_label, resource, azure_label, azure_key, azure_save, azure_del, azure_state,
+                 s3, editor, s4, key, key_save, key_del, key_state, bar, startup, updates, check, s5, dict, dict_save, ver],
             vec![y1, y2, relay, sync_status, create, y3, invite_in, join, invite, code, y4, devices, approve, revoke, sync_groq, sync_now, leave],
         ],
         tabs, status, toggle, model, model_btn, progress, history, detail, update, update_btn, later, shortcut, warn, device, editor,
         key, key_state, bar, startup, updates, dict, relay, sync_status, create, invite_in, join, invite, code, devices, approve,
-        revoke, sync_groq, sync_now, leave,
+        revoke, sync_groq, sync_now, leave, speech, resource, azure_key, azure_state,
     }
 }
 
@@ -295,6 +310,7 @@ enum After { Menu(i32, i32), Exit }
 
 impl App {
     fn select_tab(&mut self, i: usize) {
+        if i != 1 { ui::set_text(self.c.azure_key, ""); }
         self.tab = i;
         for (n, page) in self.c.pages.iter().enumerate() { for &h in page { ui::show(h, n == i); } }
         for (n, &t) in self.c.tabs.iter().enumerate() { unsafe { SendMessageW(t, BM_SETSTATE, (n == i) as usize, 0); } }
@@ -307,6 +323,7 @@ impl App {
         ui::combo_fill(self.c.shortcut, &keys, &self.settings.shortcut);
         let devices: Vec<String> = std::iter::once("System default".to_string()).chain(audio::devices()).collect();
         ui::combo_fill(self.c.device, &devices, &self.settings.device);
+        self.load_speech_ui();
         let eds: Vec<String> = EDITORS.iter().map(|e| e.1.to_string()).collect();
         let cur = EDITORS.iter().find(|e| e.0 == self.settings.editor).map(|e| e.1).unwrap_or(EDITORS[0].1);
         ui::combo_fill(self.c.editor, &eds, cur);
@@ -321,6 +338,13 @@ impl App {
         self.choose_hotkey(&label);
     }
 
+    fn load_speech_ui(&self) {
+        let options = RECOGNIZERS.map(String::from);
+        ui::combo_fill(self.c.speech, &options, RECOGNIZERS[usize::from(!self.settings.use_azure)]);
+        ui::set_text(self.c.resource, &self.settings.azure_resource);
+        ui::set_text(self.c.azure_key, "");
+    }
+
     fn save_settings_from_ui(&mut self) {
         let keys: Vec<&str> = KEYS.iter().map(|k| k.0).chain(["Off"]).collect();
         let label = keys[ui::combo_index(self.c.shortcut).min(keys.len() - 1)].to_string();
@@ -330,6 +354,7 @@ impl App {
         let devices: Vec<String> = std::iter::once("System default".to_string()).chain(audio::devices()).collect();
         self.settings.device = devices.get(ui::combo_index(self.c.device)).cloned().unwrap_or_else(|| "System default".into());
         self.settings.editor = EDITORS[ui::combo_index(self.c.editor).min(2)].0.into();
+        self.settings.use_azure = ui::combo_index(self.c.speech) == 0;
         self.settings.bar = ui::checked(self.c.bar);
         self.settings.check_updates = ui::checked(self.c.updates);
         self.settings.save();
@@ -391,13 +416,14 @@ impl App {
         let shared = Arc::new(Shared::default());
         let device = if self.settings.device == "System default" { audio::device_id("") } else { audio::device_id(&self.settings.device) };
         let editor = Editor::parse(&self.settings.editor);
+        let azure = self.settings.azure();
         let key = (editor == Editor::Groq).then(store::groq_key).flatten().map(|k| k.0);
         let dictionary = self.settings.dictionary.clone().into_iter().collect();
         let tx = self.tx.clone();
         let s = shared.clone();
         // Start audio before restyling the window or moving the bar.
         std::thread::spawn(move || {
-            let r = record(model, &s, device, editor, key, dictionary, &tx);
+            let r = record(model, &s, device, azure, editor, key, dictionary, &tx);
             post(&tx, Event::Finished(r));
         });
         self.take = Some(Take {
@@ -808,7 +834,10 @@ impl App {
         ui::enable(c.toggle, matches!(self.stage, Stage::Idle | Stage::Starting | Stage::Recording));
         let total = diktant_core::models::total_bytes() as f64 / 1e6;
         let (model_text, btn, show_btn) = if self.model.is_some() {
-            ("Speech model: GigaAM v4 · runs on this PC".to_string(), "", false)
+            let label = if self.settings.azure().is_some() { "Azure MAI 2.5 Clean · multilingual cloud recognition" }
+                else if self.settings.use_azure { "GigaAM on this PC · Set up Azure in Settings" }
+                else { "GigaAM v4 · on this PC" };
+            (label.to_string(), "", false)
         } else if let Some((d, t)) = self.model_progress {
             (format!("Preparing GigaAM v4 · {:.0} of {:.0} MB", d as f64 / 1e6, t as f64 / 1e6), "Cancel", true)
         } else if self.stage == Stage::Loading {
@@ -843,6 +872,13 @@ impl App {
 
     fn refresh(&mut self) {
         self.refresh_home();
+        ui::set_text(self.c.azure_state, if !self.settings.use_azure {
+            "GigaAM recognizes speech on this PC. Select Azure for multilingual recognition."
+        } else if self.settings.azure().is_some() {
+            "Key saved in Windows Credential Manager. Audio goes to Microsoft after Stop. GigaAM provides offline fallback."
+        } else {
+            "Using GigaAM. Enter an Azure resource name or project URL and key to send audio to Microsoft after Stop. Charges may apply."
+        });
         let key_state = match store::groq_key() {
             Some((_, true)) => "A saved key is stored in Windows Credential Manager.",
             Some((_, false)) => "Using GROQ_API_KEY from the environment (never synced).",
@@ -906,7 +942,30 @@ impl App {
             },
             (B_UPDATE, _) => { self.download_update(); self.refresh(); }
             (B_LATER, _) => { if let Some(u) = self.update.take() { self.settings.skipped_build = u.build; self.settings.save(); } self.update_note.clear(); self.refresh(); }
-            (C_SHORTCUT, 1) | (C_DEVICE, 1) | (C_EDITOR, 1) /* CBN_SELCHANGE */ => self.save_settings_from_ui(),
+            (C_SHORTCUT, 1) | (C_DEVICE, 1) | (C_EDITOR, 1) | (C_SPEECH, 1) /* CBN_SELCHANGE */ => self.save_settings_from_ui(),
+            (B_AZURE_SAVE, _) => {
+                let key = ui::get_text(self.c.azure_key).trim().to_string();
+                if let Some(resource) = azure::resource_name(&ui::get_text(self.c.resource)) {
+                    if key.is_empty() || !key.bytes().all(|c| c.is_ascii_graphic()) || !store::write_secret("azure", &key) {
+                        ui::set_text(self.c.azure_state, "Could not save the Azure key. Check your key and try again.");
+                    } else {
+                        self.settings.azure_resource = resource;
+                        self.settings.save();
+                        self.load_speech_ui();
+                        self.refresh();
+                    }
+                } else {
+                    ui::set_text(self.c.azure_state, "Enter an Azure resource name or Foundry project URL.");
+                }
+            }
+            (B_AZURE_DEL, _) => {
+                store::delete_secret("azure");
+                self.settings.use_azure = false;
+                self.settings.azure_resource.clear();
+                self.settings.save();
+                self.load_speech_ui();
+                self.refresh();
+            }
             (X_BAR, _) | (X_UPDATES, _) => self.save_settings_from_ui(),
             (X_STARTUP, _) => { let on = ui::checked(self.c.startup); if !install::set_startup(on) { ui::set_checked(self.c.startup, !on); } }
             (B_KEY_SAVE, _) => {
@@ -1166,11 +1225,12 @@ impl Source {
     fn stop(&mut self) -> Vec<i16> { match self { Source::Mic(c) => c.stop(), Source::Replay { .. } => Vec::new() } }
 }
 
-fn record(model: Arc<GigaAm>, take: &Shared, device: u32, editor: Editor, key: Option<String>,
+fn record(model: Arc<GigaAm>, take: &Shared, device: u32, azure: Option<Azure>, editor: Editor, key: Option<String>,
           dictionary: std::collections::HashMap<String, String>, tx: &Sender<Event>) -> Result<Option<Draft>, String> {
     let mut source = Source::open(device)?;
     post(tx, Event::Opened);
     let mut session = Session::new(model, None);
+    if let Some(azure) = azure { session.use_azure(azure); }
     let mut pending: Vec<i16> = Vec::with_capacity(FRAME * 8);
     let feed = |session: &mut Session, pcm: Vec<i16>, pending: &mut Vec<i16>| {
         pending.extend(pcm);
@@ -1198,6 +1258,10 @@ fn record(model: Arc<GigaAm>, take: &Shared, device: u32, editor: Editor, key: O
     if take.discard.load(Ordering::Relaxed) { return Ok(None); }
     let deadline = (editor == Editor::Groq).then(|| stopped + Duration::from_millis(editing::GROQ_BUDGET_MS));
     let edited = editing::edit(&t.text, editor, key.as_deref(), deadline);
-    let note = if edited.issue.is_empty() { String::new() } else { format!("Kept draft · {}", edited.issue) };
+    let mut note = t.recognition_issue;
+    if !edited.issue.is_empty() {
+        if !note.is_empty() { note.push_str(" · "); }
+        note.push_str(&format!("Kept draft · {}", edited.issue));
+    }
     Ok(Some(Draft { text: editing::substitute(&edited.text, &dictionary), original: t.text, seconds: t.seconds, note }))
 }
