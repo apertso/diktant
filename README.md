@@ -4,7 +4,7 @@ Offline dictation for Russian and English, even in the same sentence.
 
 Press a shortcut, speak, and the text appears at your cursor. Switch languages mid-sentence, as in «Напиши Алексу, что meeting переносится на Friday».
 
-![Diktant home screen on Windows](desktop/home.png)
+![Dictating a mixed Russian and English sentence into a text field on Windows](demo.gif)
 
 - **Local recognition.** [GigaAM v4](https://github.com/salute-developers/GigaAM) runs on your CPU. No account and no audio uploads.
 - **Safe insertion.** Text goes only into the field where you started. If focus moves, Diktant offers Copy instead. It never presses Send and restores your clipboard.

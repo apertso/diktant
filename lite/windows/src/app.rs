@@ -39,6 +39,7 @@ const T_RESTORE: usize = 3;
 const T_NOTICE: usize = 4;
 const T_ANIM: usize = 5;
 const T_UPDATES: usize = 6;
+const T_HOVER: usize = 7;
 const HK_MAIN: i32 = 0x6411;
 const HK_CANCEL: i32 = 0x6412;
 const CTRL_WIN: &str = "Ctrl + Win";
@@ -122,7 +123,7 @@ pub struct App {
     settings: Settings, model: Option<Arc<GigaAm>>, stage: Stage, take: Option<Take>,
     inspector: Inspector, clipboard: Clipboard, history: Vec<Entry>,
     hotkey: Option<String>, esc: bool, chord: Chord,
-    view: BarView, levels: VecDeque<f32>, notice_until: Option<Instant>, tick: u32,
+    view: BarView, levels: VecDeque<f32>, notice_until: Option<Instant>, tick: u32, reveal: f32, hover: bool,
     model_cancel: Option<Arc<AtomicBool>>, model_progress: Option<(u64, u64)>, model_error: String,
     update: Option<Update>, update_note: String, update_cancel: Option<Arc<AtomicBool>>, update_file: Option<PathBuf>,
     apply_when_idle: bool, sync: Option<String>, sync_devices: Vec<Device>, sync_busy: bool, sync_status: String,
@@ -183,7 +184,6 @@ pub fn run(start_hidden: bool) -> i32 {
         MAIN_HWND.store(main as usize, Ordering::Relaxed);
         let bar = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED, bar_class.as_ptr(),
             wide("Diktant Lite").as_ptr(), WS_POPUP, 0, 0, 10, 10, null_mut(), null_mut(), hinst, null_mut());
-        SetLayeredWindowAttributes(bar, 0, 240, LWA_ALPHA);
 
         let c = build(&ui, main);
         let (tx, rx) = channel();
@@ -191,7 +191,7 @@ pub fn run(start_hidden: bool) -> i32 {
         let mut app = App {
             clipboard: Clipboard::new(main), inspector: Inspector::new(), ui, main, bar, tx, rx, c, tab: 0, settings,
             model: None, stage: Stage::Loading, take: None, history: Vec::new(), hotkey: None, esc: false, chord: Chord::default(),
-            view: BarView::Hidden, levels: VecDeque::from(vec![0.0; 16]), notice_until: None, tick: 0,
+            view: BarView::Hidden, levels: VecDeque::from(vec![0.0; 23]), notice_until: None, tick: 0, reveal: 0.0, hover: false,
             model_cancel: None, model_progress: None, model_error: String::new(), update: None, update_note: String::new(),
             update_cancel: None, update_file: None, apply_when_idle: false, sync: store::load_sync(), sync_devices: Vec::new(),
             sync_busy: false, sync_status: String::new(), closing: false,
@@ -491,8 +491,7 @@ impl App {
     }
 
     fn undelivered(&mut self, reason: &str) {
-        let issue = format!("Not inserted · {reason}");
-        self.done("Not inserted · Copy from Home", Some(issue));
+        let issue = format!("Not inserted · {reason}");        self.done("Not inserted · Copy from Home", Some(issue));
     }
 
     fn done(&mut self, message: &str, issue: Option<String>) {
@@ -513,7 +512,7 @@ impl App {
 
     fn notice(&mut self, text: &str) {
         self.view = BarView::Notice(text.to_string());
-        self.notice_until = Some(Instant::now() + Duration::from_millis(2600));
+        self.notice_until = Some(Instant::now() + Duration::from_millis(2700));
         unsafe { SetTimer(self.main, T_NOTICE, 2600, None); }
         self.place_bar();
         self.refresh_home();
@@ -867,30 +866,27 @@ impl App {
     fn place_bar(&mut self) {
         let notice_live = self.notice_until.is_some_and(|t| Instant::now() < t);
         let view = match self.stage {
-            Stage::Recording | Stage::Starting => BarView::Recording {
-                seconds: self.take.as_ref().map_or(0.0, |t| t.shared.frames.load(Ordering::Relaxed) as f64 / 50.0),
-                levels: self.levels.iter().copied().collect(),
-            },
-            Stage::Processing => BarView::Processing { tick: self.tick },
+            Stage::Recording => BarView::Recording { levels: self.levels.iter().copied().collect() },
+            Stage::Starting | Stage::Processing => BarView::Pulse { tick: self.tick },
             _ if notice_live => self.view.clone(),
-            Stage::Loading | Stage::NoModel if self.settings.bar => BarView::Loading,
+            Stage::Loading if self.settings.bar => BarView::Loading { tick: self.tick },
+            Stage::NoModel if self.settings.bar => BarView::Idle,
             Stage::Idle if self.settings.bar => BarView::Idle,
             _ => BarView::Hidden,
         };
-        let animate = matches!(view, BarView::Recording { .. } | BarView::Processing { .. });
-        unsafe { if animate { SetTimer(self.main, T_ANIM, 50, None); } else { KillTimer(self.main, T_ANIM); } }
+        let animate = matches!(view, BarView::Recording { .. } | BarView::Pulse { .. } | BarView::Loading { .. });
+        unsafe { if animate { SetTimer(self.main, T_ANIM, 45, None); } else { KillTimer(self.main, T_ANIM); } }
         if view == BarView::Hidden { unsafe { ShowWindow(self.bar, SW_HIDE); } self.view = view; return; }
         unsafe {
-            let hdc = GetDC(self.bar);
-            let (w, h) = ui::bar_size(&self.ui, &view, hdc);
-            ReleaseDC(self.bar, hdc);
+            let (w, h) = ui::bar_size(&self.ui, &view);
             let mut work = RECT { left: 0, top: 0, right: 0, bottom: 0 };
             SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut work as *mut _ as _, 0);
+            // Centred on the bottom edge of the usable desktop, like the original bar.
             let x = work.left + (work.right - work.left - w) / 2;
-            let y = work.bottom - h - self.ui.s(14);
-            SetWindowPos(self.bar, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-            SetWindowRgn(self.bar, CreateRoundRectRgn(0, 0, w + 1, h + 1, h, h), 1);
-            InvalidateRect(self.bar, null(), 0);
+            let y = work.bottom - h;
+            let reveal = if view == BarView::Idle { self.reveal } else { 0.0 };
+            ui::present_bar(self.bar, &self.ui, &view, reveal, x, y);
+            SetWindowPos(self.bar, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
         self.view = view;
     }
@@ -1006,6 +1002,13 @@ impl App {
                         self.place_bar();
                     }
                     T_UPDATES => if self.settings.check_updates { self.check_updates(false); },
+                    T_HOVER => {
+                        // 150 ms reveal, eased in the painter.
+                        let step = 15.0 / 150.0;
+                        self.reveal = if self.hover { (self.reveal + step).min(1.0) } else { (self.reveal - step).max(0.0) };
+                        if self.reveal == 0.0 || self.reveal == 1.0 { unsafe { KillTimer(self.main, T_HOVER); } }
+                        if self.view == BarView::Idle { self.place_bar(); }
+                    }
                     _ => {}
                 }
                 Ok(Some(0))
@@ -1106,26 +1109,27 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_MOUSEACTIVATE => return MA_NOACTIVATE as LRESULT,
-        WM_PAINT => {
-            let mut ps: PAINTSTRUCT = std::mem::zeroed();
-            let hdc = BeginPaint(hwnd, &mut ps);
-            let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-            GetClientRect(hwnd, &mut r);
-            let mem = CreateCompatibleDC(hdc);
-            let bmp = CreateCompatibleBitmap(hdc, r.right, r.bottom);
-            let old = SelectObject(mem, bmp as _);
-            with_app(|app| ui::paint_bar(&app.ui, mem, r.right, r.bottom, &app.view));
-            BitBlt(hdc, 0, 0, r.right, r.bottom, mem, 0, 0, SRCCOPY);
-            SelectObject(mem, old);
-            DeleteObject(bmp as _);
-            DeleteDC(mem);
-            EndPaint(hwnd, &ps);
+        WM_MOUSEMOVE | 0x02A3 /* WM_MOUSELEAVE */ => {
+            let on = msg == WM_MOUSEMOVE;
+            if on {
+                use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE};
+                let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                TrackMouseEvent(&mut t);
+            }
+            with_app(|app| if app.hover != on { app.hover = on; SetTimer(app.main, T_HOVER, 15, None); });
             return 0;
         }
-        WM_LBUTTONUP => { with_app(|app| app.toggle()); return 0; }
+        WM_LBUTTONUP => {
+            with_app(|app| {
+                if matches!(app.view, BarView::Notice(_)) { app.notice_until = None; app.place_bar(); }
+                else if matches!(app.view, BarView::Idle | BarView::Recording { .. }) { app.toggle(); }
+            });
+            return 0;
+        }
         WM_RBUTTONUP => {
-            let idle = with_app(|app| matches!(app.stage, Stage::Idle | Stage::NoModel | Stage::Loading)).unwrap_or(false);
-            if idle { let mut p = POINT { x: 0, y: 0 }; GetCursorPos(&mut p); show_menu(p.x, p.y); }
+            // Right-click cancels an active take; otherwise it opens the menu.
+            let active = with_app(|app| matches!(app.stage, Stage::Starting | Stage::Recording | Stage::Processing)).unwrap_or(false);
+            if active { with_app(|app| app.cancel()); } else { let mut p = POINT { x: 0, y: 0 }; GetCursorPos(&mut p); show_menu(p.x, p.y); }
             return 0;
         }
         _ => {}
