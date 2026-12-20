@@ -2,6 +2,8 @@
 
 These are historical results from specific models, prompts and devices, including the [original local trials](2026-12-13.md).
 
+**Latency target.** Diktant aims for a usable draft within one second of Stop. This is a design target, not a guarantee. The runs below show which paths met it on the tested machines.
+
 ## 19 December 2026 · Windows speech recognition
 
 Use local GigaAM v4 as the sole recognizer. Keep Groq selected for this installation. The [decision record](2026-12-19-recognition.md) separates recognition errors from final message quality, editing outcomes and latency.

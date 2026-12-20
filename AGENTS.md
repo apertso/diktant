@@ -4,7 +4,7 @@
 
 - Code and tests are the primary source of truth for implementation details.
 - Update project documentation only when the user explicitly asks. You may suggest documenting an important decision, but never do it automatically.
-- Keep significant business rules, architectural decisions and constraints that are hard to infer from code in [README.md](README.md). Split it only when genuinely necessary.
+- Keep significant business rules, architectural decisions and constraints that are hard to infer from code in [ARCHITECTURE.md](ARCHITECTURE.md). Keep [README.md](README.md) a short product introduction and developer reference.
 - Keep work simple. Do not introduce mandatory planning, specification, validation or documentation workflows.
 
 ## Desktop restart
