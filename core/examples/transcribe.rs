@@ -23,7 +23,7 @@ fn main() {
     model.recognize(&[0; 16000]).unwrap();
     for f in args {
         let pcm = wav(&f);
-        let mut s = diktant_core::session::Session::new(model.clone(), None);
+        let mut s = diktant_core::session::Session::new(Some(model.clone()), None);
         // Real-time pacing would only add waiting; segments are queued as they complete.
         let started = Instant::now();
         for frame in pcm.chunks(diktant_core::session::FRAME) { s.add(frame); }

@@ -67,14 +67,18 @@ pub struct Dictation { inner: Mutex<Option<session::Session>> }
 #[uniffi::export]
 impl Dictation {
     #[uniffi::constructor]
-    pub fn new(engine: Arc<Engine>, listener: Option<Arc<dyn TextListener>>) -> Arc<Self> {
+    /// Without an engine the take needs Azure.
+    pub fn new(engine: Option<Arc<Engine>>, listener: Option<Arc<dyn TextListener>>) -> Arc<Self> {
         let preview: Option<session::Preview> = listener.map(|l| Box::new(move |t: &str| l.on_text(t.to_string())) as session::Preview);
-        Arc::new(Dictation { inner: Mutex::new(Some(session::Session::new(engine.asr.clone(), preview))) })
+        Arc::new(Dictation { inner: Mutex::new(Some(session::Session::new(engine.map(|e| e.asr.clone()), preview))) })
     }
 
     pub fn use_azure(&self, resource: String, key: String) {
         if let Some(s) = self.inner.lock().unwrap().as_mut() {
-            if let Some(azure) = crate::azure::Azure::new(&resource, key) { s.use_azure(azure); }
+            if let Some(azure) = crate::azure::Azure::new(&resource, key) {
+                azure.warm_up();
+                s.use_azure(azure);
+            }
         }
     }
 
@@ -153,6 +157,10 @@ pub fn apply_dictionary(text: String, dictionary: HashMap<String, String>) -> St
 
 #[derive(uniffi::Record)]
 pub struct EditResult { pub text: String, pub issue: String, pub changed: bool }
+
+/// Open the Groq connection while the user is still speaking.
+#[uniffi::export]
+pub fn warm_groq() { editing::warm_groq() }
 
 /// editor: "raw", "ollama" or "groq". deadline_ms counts from now; 0 uses the default.
 #[uniffi::export]

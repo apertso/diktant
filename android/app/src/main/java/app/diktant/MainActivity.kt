@@ -40,7 +40,7 @@ class MainActivity : Activity() {
             }
         }
         ui.secondary.setOnClickListener { if (current != null) cancel() }
-        ui.copy = { copy(it.text) }
+        ui.copy = ::copy
         ui.more = ::menu
         ui.clear.setOnClickListener {
             android.app.AlertDialog.Builder(this).setTitle("Clear recent dictations?")
@@ -49,7 +49,18 @@ class MainActivity : Activity() {
                 .setNegativeButton("Cancel", null).show()
         }
         ui.dictionary.changed = { Sync.run(this) }
-        ui.settings.changed = { Sync.run(this) }
+        ui.settings.changed = {
+            if (free()) idle(prompt())
+            Sync.run(this)
+        }
+        ui.settings.speech = { if (free()) download(false) }
+        ui.settings.local = {
+            if (free()) download(true) {
+                Recognition(this).editor = "ollama"
+                Sync.run(this)
+            }
+        }
+        ui.retry = ::retry
         ui.settings.floating = {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
                 requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 72)
@@ -101,6 +112,37 @@ class MainActivity : Activity() {
             else -> "Off"
         }
         if (ui.tab == 2) ui.settings.refresh()
+        floatingNotice()
+    }
+
+    private val hints by lazy { getSharedPreferences("floating", MODE_PRIVATE) }
+    private val recheck = Runnable { if (!isDestroyed) floatingNotice(true) }
+
+    /**
+     * The floating mic lives outside the app, so say on Home when it can't appear.
+     * Android can take a moment to bind the service. Report a lost connection only once [settled].
+     */
+    private fun floatingNotice(settled: Boolean = false) {
+        val on = DictationService.live != null
+        // Turning the service on again makes a later problem worth reporting.
+        if (on) hints.edit().putBoolean("used", true).remove("dismissed").apply()
+        val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        ui.root.removeCallbacks(recheck)
+        when {
+            on && !mic -> ui.notice(titled("Microphone access is off", "The floating mic can’t record."), "Allow", ui.settings.floating)
+            on -> ui.notice("")
+            floatingEnabled() -> if (settled) {
+                ui.notice(titled("Floating mic stopped", "Android disconnected it. Turn it off and on again."), "Reconnect", ui.settings.floating)
+            } else ui.root.postDelayed(recheck, 3000)
+            hints.getBoolean("dismissed", false) -> ui.notice("")
+            else -> ui.notice(
+                if (hints.getBoolean("used", false)) titled("Floating mic is off", "Accessibility access was turned off, so it can’t appear over other apps.")
+                else titled("Dictate in other apps", "The floating mic needs Accessibility access."),
+                "Turn on", ui.settings.floating) {
+                hints.edit().putBoolean("dismissed", true).apply()
+                ui.notice("")
+            }
+        }
     }
 
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
@@ -111,7 +153,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         Sync.applied = {
-            if (free()) idle(if (Recognition(this).cleanup) "Settings synced · Groq cleanup is on" else "Settings synced")
+            if (free()) idle(if (Recognition(this).cleanup == "groq") "Settings synced · Groq cleanup is on" else "Settings synced")
             else ui.refresh()
         }
         Sync.changed = { if (ui.tab == 2) ui.settings.refresh() }
@@ -129,6 +171,7 @@ class MainActivity : Activity() {
         Sync.applied = null
         Sync.changed = null
         if (android.os.Build.VERSION.SDK_INT >= 33) DictationService.onConnectionChanged = null
+        ui.root.removeCallbacks(recheck)
         super.onPause()
     }
 
@@ -143,7 +186,7 @@ class MainActivity : Activity() {
         val instructions = when {
             on -> "Tap a text field in another app to see the green Diktant button. Tap it to record and tap Stop to insert at the cursor. Drag it to move it. The text also appears in Recent dictations."
             disconnected -> "Android disconnected the mic. In Accessibility, open Downloaded apps → Diktant · Floating mic. Turn the service off and back on."
-            else -> "In Accessibility, open Downloaded apps or Installed services, choose Diktant · Floating mic and turn on Use service. Then tap a text field in another app."
+            else -> "In Accessibility, open Downloaded apps or Installed services, choose Diktant · Floating mic and turn on Use service. Then tap a text field in another app.\n\nIf Android says the setting is restricted, open App info → ⋮ → Allow restricted settings, then try again."
         }
         val tip = if (android.os.Build.MANUFACTURER.equals("Xiaomi", true) && (on || disconnected))
             "\n\nOn HyperOS, leave Diktant in Recents. If the mic disappears, try App info → Power → No restrictions. This can use more battery." else ""
@@ -163,6 +206,7 @@ class MainActivity : Activity() {
     private fun load() {
         failure = false
         idle("Loading speech model…")
+        if (cloud()) idle(prompt())
         Engine.speech.execute {
             val loaded = runCatching { Engine.prepare(filesDir); Editing.clean("Hello.") }
             runOnUiThread {
@@ -170,22 +214,27 @@ class MainActivity : Activity() {
                 ready = loaded.isSuccess
                 failure = !ready
                 missing = (loaded.exceptionOrNull() as? ModelMissing)?.bytes ?: 0L
-                if (missing > 0) {
-                    ui.idle(false, "Download GigaAM once (${mb(missing)}) for offline recognition and fallback.", download = true)
-                    return@runOnUiThread
-                }
-                idle(when {
-                    !ready -> "Speech model unavailable. Tap Retry to verify the files again."
-                    else -> "Up to 5 minutes per recording"
-                })
-                if (ready) reportFullyDrawn()
+                if (current == null) idle(prompt())
+                if (ready || cloud()) reportFullyDrawn()
             }
         }
     }
 
+    /** Azure needs no model on the phone. */
+    private fun cloud() = Recognition(this).configured
+
+    private fun prompt() = when {
+        ready || cloud() -> "Up to 5 minutes per recording"
+        missing > 0 -> "Download GigaAM once (${mb(missing)}) to dictate offline, or set up Azure in Settings."
+        failure -> "Speech model unavailable. Tap Retry to verify the files again."
+        else -> "Loading speech model…"
+    }
+
     private fun idle(message: String) {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        ui.idle(ready, message, retry = failure && missing == 0L, download = missing > 0L)
+        val usable = ready || cloud()
+        ui.settings.missing = missing
+        ui.idle(usable, message, retry = !usable && failure && missing == 0L, download = !usable && missing > 0L)
     }
 
     private fun free() = current == null && polishing == null && !retrying && !downloading
@@ -202,7 +251,8 @@ class MainActivity : Activity() {
         if (polishing === entry) item("Cancel Polish") {
             cancelEdit()
             idle("Polish cancelled")
-        } else item("Polish on this phone") { polish(entry) }
+        } else if (!entry.failed && Engine.local) item("Polish on this phone") { polish(entry) }
+        entry.suggestion?.let { item("Copy suggested edit") { copy(it) } }
         if (entry.before != null) item("Undo Polish") {
             if (polishing === entry) cancelEdit()
             History.update(entry) { text = before ?: text; before = null }
@@ -234,19 +284,21 @@ class MainActivity : Activity() {
                     issue = draft.issue
                     this.audio = null
                     before = null
+                    suggestion = null
                 }
-                if (current == null) idle(if (done) "Transcribed with Azure" else "Azure is still unavailable. Text kept.")
+                if (done) History.await(entry, draft!!)
+                if (current == null) idle(if (done) "Transcribed with Azure" else if (entry.failed) "Azure is still unavailable. Recording kept." else "Azure is still unavailable. Text kept.")
                 updates.installWhenIdle()
             }
         }
     }
 
-    private fun download(polish: Entry? = null) {
-        val murmur = polish != null
+    private fun download(murmur: Boolean = false, done: () -> Unit = {}) {
         val size = if (murmur) Downloads.MURMUR_BYTES else missing
-        val what = if (murmur) "Polish model" else "speech model"
+        val what = if (murmur) "cleanup model" else "speech model"
         fun go() {
             downloading = true
+            ui.open(0)
             ui.downloading(what)
             Thread {
                 val r = runCatching {
@@ -258,10 +310,10 @@ class MainActivity : Activity() {
                     if (isDestroyed) return@runOnUiThread
                     val e = r.exceptionOrNull()
                     if (murmur) {
-                        idle(if (e == null) "Polish model ready" else "Polish model not downloaded · ${e.reason}")
-                        if (e == null) polish(polish)
+                        if (e == null) done()
+                        if (free()) idle(if (e == null) "Cleanup model ready" else "Cleanup model not downloaded · ${e.reason}")
                     } else if (e == null) load()
-                    else ui.idle(false, "Download stopped · ${e.reason}. Tap Download to resume.", download = true)
+                    else idle("Download stopped · ${e.reason}. Your progress is saved.")
                     updates.installWhenIdle()
                 }
             }.start()
@@ -278,9 +330,12 @@ class MainActivity : Activity() {
     }
 
     private fun recordOrRetry() {
-        if (missing > 0) return download()
-        if (failure) return load()
-        if (!ready || retrying) return
+        if (!cloud()) {
+            if (missing > 0) return download()
+            if (failure) return load()
+            if (!ready) return
+        }
+        if (retrying) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 71)
         } else start()
@@ -290,7 +345,7 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(code, permissions, results)
         if (code != 71 && code != 72) return
         if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            if (code == 72) floatingSetup() else start()
+            if (code == 72) { floatingNotice(); if (DictationService.live == null) floatingSetup() } else start()
         }
         else {
             idle("Allow microphone access to record.")
@@ -335,7 +390,11 @@ class MainActivity : Activity() {
                     val result = take.finish()
                     active {
                         current = null
-                        if (result.text.isEmpty()) {
+                        if (result.audio != null && result.text.isEmpty()) {
+                            History.add(result)
+                            ui.top()
+                            idle("${result.issue} · Recording kept")
+                        } else if (result.text.isEmpty()) {
                             idle(if (capture.peak == 0.0) "No microphone signal. Check mic access."
                                 else "No speech detected. Try again.")
                         } else {
@@ -387,7 +446,7 @@ class MainActivity : Activity() {
 
     internal fun polish(entry: Entry) {
         if (!free() || entry.text.isBlank()) return
-        if (!java.io.File(filesDir, Engine.MURMUR).isFile) return download(entry)
+        if (!java.io.File(filesDir, Engine.MURMUR).isFile) return download(true) { polish(entry) }
         if (entry.text.length > 5000) {
             ui.status.text = "Too long to polish in one pass. Text kept."
             return

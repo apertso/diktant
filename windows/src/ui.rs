@@ -41,7 +41,37 @@ fn color(r: u8, g: u8, b: u8, a: u8) -> Rgba {
 }
 const MINT: (u8, u8, u8) = (0xc5, 0xf8, 0xd5);
 
-struct Canvas { w: usize, h: usize, s: f32, px: Vec<Rgba> }
+/// Screen edge the capsule is docked to. Side edges turn it upright.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Edge { Bottom, Top, Left, Right }
+
+impl Edge {
+    pub fn parse(name: &str) -> Edge {
+        match name { "top" => Edge::Top, "left" => Edge::Left, "right" => Edge::Right, _ => Edge::Bottom }
+    }
+    pub fn name(self) -> &'static str {
+        match self { Edge::Bottom => "bottom", Edge::Top => "top", Edge::Left => "left", Edge::Right => "right" }
+    }
+    pub fn side(self) -> bool { matches!(self, Edge::Left | Edge::Right) }
+
+    pub fn nearest(work: &RECT, x: i32, y: i32) -> Edge {
+        [(work.bottom - y, Edge::Bottom), (y - work.top, Edge::Top), (x - work.left, Edge::Left), (work.right - x, Edge::Right)]
+            .into_iter().min_by_key(|e| e.0).unwrap().1
+    }
+
+    /// Top-left corner of a window centred on this edge.
+    pub fn place(self, work: &RECT, w: i32, h: i32) -> (i32, i32) {
+        let (cx, cy) = (work.left + (work.right - work.left - w) / 2, work.top + (work.bottom - work.top - h) / 2);
+        match self {
+            Edge::Bottom => (cx, work.bottom - h),
+            Edge::Top => (cx, work.top),
+            Edge::Left => (work.left, cy),
+            Edge::Right => (work.right - w, cy),
+        }
+    }
+}
+
+struct Canvas { w: usize, h: usize, s: f32, side: bool, px: Vec<Rgba> }
 
 fn rrect_sd(x: f32, y: f32, cx: f32, cy: f32, hw: f32, hh: f32, r: f32) -> f32 {
     let r = r.min(hw).min(hh);
@@ -56,7 +86,7 @@ fn segment_sd(x: f32, y: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
 }
 
 impl Canvas {
-    fn new(w: usize, h: usize, s: f32) -> Canvas { Canvas { w, h, s, px: vec![[0.0; 4]; w * h] } }
+    fn new(w: usize, h: usize, s: f32, side: bool) -> Canvas { Canvas { w, h, s, side, px: vec![[0.0; 4]; w * h] } }
 
     /// Paint where sd (logical units, origin at the window centre) is negative.
     fn shape(&mut self, c: Rgba, source: bool, sd: impl Fn(f32, f32) -> f32) {
@@ -64,6 +94,7 @@ impl Canvas {
         for j in 0..self.h {
             for i in 0..self.w {
                 let (x, y) = ((i as f32 + 0.5 - cx) / self.s, (j as f32 + 0.5 - cy) / self.s);
+                let (x, y) = if self.side { (y, x) } else { (x, y) };
                 let cov = (0.5 - sd(x, y) * self.s).clamp(0.0, 1.0);
                 if cov <= 0.0 { continue; }
                 let d = &mut self.px[j * self.w + i];
@@ -121,10 +152,12 @@ fn logical_size(ui: &Ui, view: &BarView, font: HFONT) -> (f32, f32) {
 }
 
 /// Pixel size of the bar window for this view.
-pub fn bar_size(ui: &Ui, view: &BarView) -> (i32, i32) {
+pub fn bar_size(ui: &Ui, view: &BarView, edge: Edge) -> (i32, i32) {
     let font = notice_font(ui);
     let (w, h) = logical_size(ui, view, font);
     unsafe { DeleteObject(font as _); }
+    // Messages stay horizontal so they can be read on any edge.
+    let (w, h) = if edge.side() && !matches!(view, BarView::Notice(_)) { (h, w) } else { (w, h) };
     ((w * ui.scale).round() as i32, (h * ui.scale).round() as i32)
 }
 
@@ -133,10 +166,10 @@ fn notice_font(ui: &Ui) -> HFONT {
 }
 
 /// Render the view and show it at (x, y). reveal is the idle hover expansion, 0 to 1.
-pub fn present_bar(hwnd: HWND, ui: &Ui, view: &BarView, reveal: f32, x: i32, y: i32) {
-    let (w, h) = bar_size(ui, view);
+pub fn present_bar(hwnd: HWND, ui: &Ui, view: &BarView, edge: Edge, reveal: f32, x: i32, y: i32) {
+    let (w, h) = bar_size(ui, view, edge);
     if w <= 0 || h <= 0 { return; }
-    let mut c = Canvas::new(w as usize, h as usize, ui.scale);
+    let mut c = Canvas::new(w as usize, h as usize, ui.scale, edge.side() && !matches!(view, BarView::Notice(_)));
     // Fully transparent pixels are click-through, so keep a 1/255 floor.
     for p in c.px.iter_mut() { *p = color(0, 0, 0, 1); }
     let (lw, lh) = (w as f32 / ui.scale, h as f32 / ui.scale);
@@ -159,6 +192,7 @@ pub fn present_bar(hwnd: HWND, ui: &Ui, view: &BarView, reveal: f32, x: i32, y: 
             c.rrect(color(mix(80.0, 47.0), mix(87.0, 106.0), mix(91.0, 88.0), mix(145.0, 255.0)), true, bx, by, bw, bh, r);
             if e > 0.25 {
                 let o = (e - 0.25) / 0.75;
+                c.side = false; // The microphone stays upright.
                 c.mic(color(MINT.0, MINT.1, MINT.2, (255.0 * o) as u8), 17.0 * e, 2.1);
             }
         }
@@ -279,3 +313,25 @@ pub fn lrect(x: f32, y: f32, w: f32, h: f32) -> RECT {
 }
 
 pub fn invalidate(h: HWND) { unsafe { InvalidateRect(h, null(), 0); } }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capsule_docks_to_the_nearest_edge_of_any_monitor() {
+        // A second monitor left of the primary one, with a taskbar.
+        let work = RECT { left: -1920, top: 0, right: 0, bottom: 1040 };
+        for (x, y, edge, place) in [
+            (-900, 1000, Edge::Bottom, (-988, 1004)),
+            (-900, 30, Edge::Top, (-988, 0)),
+            (-1900, 500, Edge::Left, (-1920, 502)),
+            (-10, 500, Edge::Right, (-56, 502)),
+        ] {
+            assert_eq!(Edge::nearest(&work, x, y), edge);
+            assert_eq!(edge.place(&work, 56, 36), place);
+            assert_eq!(Edge::parse(edge.name()), edge);
+        }
+        assert_eq!(Edge::parse(""), Edge::Bottom);
+    }
+}

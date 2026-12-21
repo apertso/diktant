@@ -8,7 +8,11 @@ import android.os.Process
 import android.os.SystemClock
 import java.io.Closeable
 import java.io.File
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.math.sqrt
 import uniffi.diktant_core.CancelToken
 import uniffi.diktant_core.Dictation
@@ -18,12 +22,15 @@ import uniffi.diktant_core.applyDictionary
 import uniffi.diktant_core.editText
 import uniffi.diktant_core.modelStatus
 import uniffi.diktant_core.prepareModels
+import uniffi.diktant_core.warmGroq
 import uniffi.diktant_core.Engine as CoreEngine
 
 /** Local Polish (llama.cpp). Speech runs in the shared Rust core. */
 internal object Native {
     init { System.loadLibrary("diktant") }
     external fun polish(path: ByteArray, prompt: ByteArray, request: Int): ByteArray?
+    external fun supported(): Boolean
+    external fun warm(path: ByteArray)
     external fun nextEdit(): Int
 }
 
@@ -32,6 +39,8 @@ internal class ModelMissing(val bytes: Long) : Exception("Speech model missing")
 internal object Engine {
     val speech = Executors.newSingleThreadExecutor()
     val editor = Executors.newSingleThreadExecutor()
+    // Cloud edits may outlive their dictation, so they never hold up the next one.
+    val cloud = Executors.newCachedThreadPool()
     @Volatile var core: CoreEngine? = null
         private set
     const val THREADS = 4
@@ -52,6 +61,9 @@ internal object Engine {
         core = CoreEngine(dir.path)
     }
 
+    /** Whether this phone's processor can run the cleanup model. */
+    val local by lazy { Native.supported() }
+
     fun polish(dir: File, text: String, request: Int): String {
         val path = File(dir, MURMUR)
         check(path.isFile)
@@ -62,11 +74,21 @@ internal object Engine {
 
 internal const val FRAME = 320
 internal const val LIMIT = 300 * 50
-/** [audio] is set only when Azure failed and GigaAM transcribed the recording instead. */
-internal class Draft(val raw: String, val text: String, val segments: Int, val issue: String, val audio: List<ShortArray>? = null)
+/**
+ * [audio] is set only when Azure failed. GigaAM may have transcribed the recording instead.
+ * [late] is an edit that missed its deadline. It can only become a suggestion.
+ */
+internal class Draft(val raw: String, val text: String, val segments: Int, val issue: String,
+                     val audio: List<ShortArray>? = null, val late: Future<Edit>? = null)
+
+/** An edit with the dictionary applied. [issue] says why the draft was kept. */
+internal class Edit(val text: String, val issue: String = "")
 
 // Groq must answer within the one-second target from Stop, recognition included.
 private const val GROQ_BUDGET_MS = 940L
+private const val GROQ_REVIEW_MS = 3000L
+// The on-phone model needs 1.4 seconds for a short message. Never hold the text much longer.
+private const val LOCAL_BUDGET_MS = 4000L
 
 /**
  * One take on the shared core segmenter. Capture may start before the model
@@ -78,11 +100,22 @@ internal class Take(private val recognition: Recognition? = null, private val pr
     private var dictation: Dictation? = null
     private val waiting = ArrayList<ShortArray>()
     private val audio = ArrayList<ShortArray>()
+    private val cleanup = recognition?.cleanup.orEmpty()
     private val listener = object : TextListener { override fun onText(text: String) = preview(text) }
+
+    init {
+        // Prepare the editor while the user is still speaking.
+        if (cleanup == "groq") Engine.cloud.execute { warmGroq() }
+        if (cleanup == "ollama") Engine.editor.execute { Native.warm(recognition!!.local.path.toByteArray()) }
+    }
 
     private fun open(): Dictation? {
         dictation?.let { return it }
-        val engine = Engine.core ?: return null
+        return start(Engine.core ?: return null)
+    }
+
+    // Azure needs no engine. GigaAM then only covers for it when it is available.
+    private fun start(engine: CoreEngine?): Dictation {
         return Dictation(engine, listener).also { d ->
             dictation = d
             azure?.let { (name, key) -> d.useAzure(name, key) }
@@ -100,20 +133,72 @@ internal class Take(private val recognition: Recognition? = null, private val pr
 
     fun finish(): Draft {
         val stopped = SystemClock.elapsedRealtime()
-        val d = open() ?: error("Speech model unavailable")
-        val t = d.finish()
-        val raw = t.text.trim()
-        val issues = arrayListOf(if (configured && azure == null) "Check Azure key · Used GigaAM" else t.recognitionIssue)
-        var text = Editing.clean(raw).ifBlank { raw }
-        if (raw.isNotEmpty() && recognition?.cleanup == true) {
-            val left = GROQ_BUDGET_MS - (SystemClock.elapsedRealtime() - stopped)
-            // Zero means "no deadline" to the core.
-            val edited = editText(raw, "groq", recognition.groqKey, maxOf(1L, left).toULong())
-            if (edited.issue.isEmpty()) text = edited.text else issues.add("Kept draft · ${edited.issue}")
+        var failed = ""
+        val t = try {
+            val d = open() ?: if (azure != null) start(null) else error("Speech model unavailable")
+            d.finish()
+        } catch (e: uniffi.diktant_core.CoreException.Failed) {
+            if (azure == null) throw e
+            failed = e.reason
+            offline() ?: return Draft("", "", 0, failed, audio.toList())
         }
-        return Draft(raw, applyDictionary(text, recognition?.dictionary.orEmpty()), t.segments.toInt(),
-            issues.filter { it.isNotEmpty() }.joinToString(" · "),
-            audio.toList().takeIf { azure != null && t.recognitionIssue.isNotEmpty() })
+        val raw = t.text.trim()
+        val issues = arrayListOf(when {
+            configured && azure == null -> "Check Azure key · Used GigaAM"
+            failed.isNotEmpty() -> "$failed · Used GigaAM"
+            else -> t.recognitionIssue
+        })
+        val missed = azure != null && issues[0].isNotEmpty()
+        val words = recognition?.dictionary.orEmpty()
+        var text = applyDictionary(Editing.clean(raw).ifBlank { raw }, words)
+        var late: Future<Edit>? = null
+        if (raw.isNotEmpty()) edit(raw, words)?.let { (job, budget) ->
+            val left = budget - (SystemClock.elapsedRealtime() - stopped)
+            try {
+                val edit = job.get(maxOf(1L, left), TimeUnit.MILLISECONDS)
+                if (edit.issue.isEmpty()) text = edit.text else issues.add("Kept draft · ${edit.issue}")
+            } catch (_: TimeoutException) {
+                late = job
+                issues.add("Kept draft · edit missed deadline")
+            } catch (_: ExecutionException) { issues.add("Kept draft · editor unavailable") }
+        }
+        return Draft(raw, text, t.segments.toInt(), issues.filter { it.isNotEmpty() }.joinToString(" · "),
+            audio.toList().takeIf { missed }, late)
+    }
+
+    /** The model may have finished loading while Azure was failing. */
+    private fun offline(): uniffi.diktant_core.Transcript? {
+        runCatching { Engine.speech.submit {}.get() }
+        val engine = Engine.core ?: return null
+        return Dictation(engine, listener).use { d ->
+            audio.forEach { d.add(it.asList()) }
+            d.finish()
+        }
+    }
+
+    /** Starts the chosen editor and says how long the text may wait for it. */
+    private fun edit(raw: String, words: Map<String, String>): Pair<Future<Edit>, Long>? = when (cleanup) {
+        "groq" -> {
+            val key = recognition?.groqKey
+            Engine.cloud.submit<Edit> {
+                val edited = editText(raw, "groq", key, GROQ_REVIEW_MS.toULong())
+                Edit(applyDictionary(edited.text, words), edited.issue)
+            } to GROQ_BUDGET_MS
+        }
+        "ollama" -> {
+            val source = Editing.clean(raw).ifBlank { raw }
+            val dir = recognition!!.local.parentFile!!
+            // A newer edit cancels this one.
+            val request = Native.nextEdit()
+            Engine.editor.submit<Edit> {
+                if (source.length > 5000) return@submit Edit("", "long message")
+                val reply = Engine.polish(dir, source, request)
+                val edited = if (reply.isEmpty()) null else Editing.checked(source, reply)
+                if (edited == null) Edit("", if (reply.isEmpty()) "cleanup cancelled" else "rewrite rejected")
+                else Edit(applyDictionary(edited, words))
+            } to LOCAL_BUDGET_MS
+        }
+        else -> null
     }
 
     override fun close() {

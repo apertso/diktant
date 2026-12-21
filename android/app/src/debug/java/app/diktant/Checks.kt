@@ -284,7 +284,7 @@ class Checks : Instrumentation() {
         val first = stop()
         report.put("first",first)
         main {
-            ui.copy(History.items.first())
+            ui.copy(History.items.first().text)
             val clip = a.getSystemService(ClipboardManager::class.java).primaryClip
             check(clip?.getItemAt(0)?.text?.toString() == first) { "Copy failed" }
         }

@@ -97,6 +97,11 @@ struct Settings: Codable {
     var azureResource: String?
     var editor = "raw"
     var bar = true
+    // Center of the bar after the user dragged it. Missing until then.
+    var barCenter: [Double]?
+    // Input device identifier. Missing means the system default. Belongs to this Mac, so it is never synced.
+    var microphone: String?
+    var microphoneName: String?
     var checkUpdates = true
     var dictionary: [String: String] = [:]
     var relay = ""

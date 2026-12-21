@@ -79,7 +79,7 @@ fn digest_file(path: &Path, cancel: &AtomicBool) -> Result<String, CoreError> {
     Ok(crate::net::hex(ctx.finish().as_ref()))
 }
 
-fn verified(path: &Path, e: &Entry, cancel: &AtomicBool) -> Result<bool, CoreError> {
+pub fn verified(path: &Path, e: &Entry, cancel: &AtomicBool) -> Result<bool, CoreError> {
     if size(path) != Some(e.bytes) { return Ok(false); }
     Ok(digest_file(path, cancel)? == e.sha256)
 }

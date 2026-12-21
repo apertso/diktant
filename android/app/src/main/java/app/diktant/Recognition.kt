@@ -19,6 +19,8 @@ private const val GROQ = "groq-key"
 
 /** Speech, cleanup and dictionary settings shared by the recorder and floating mic. */
 internal class Recognition(context: Context) {
+    /** The on-phone cleanup model. */
+    val local = java.io.File(context.filesDir, Engine.MURMUR)
     private val prefs = context.getSharedPreferences("speech", Context.MODE_PRIVATE)
     private val alias = "Diktant.Azure"
     private val resource get() = prefs.getString("resource", "").orEmpty()
@@ -77,12 +79,17 @@ internal class Recognition(context: Context) {
 
     fun removeAzure() = prefs.edit().remove("key").remove("resource").putBoolean("azure", false).apply()
 
-    /** "raw", "groq" or "ollama". Ollama runs only on a computer, so the phone treats it as off. */
+    /** "raw", "groq" or "ollama". "ollama" means local: Ollama on a computer, Polish on the phone. */
     var editor: String
         get() = prefs.getString("editor", "raw").orEmpty()
         set(value) { adopt(); prefs.edit().putString("editor", value).apply() }
     val groqKey get() = prefs.getString("groq", null)?.let { decrypt(GROQ, it) }
-    val cleanup get() = editor == "groq"
+    /** The editor to run after recognition. Empty when it is off or its model is not downloaded. */
+    val cleanup get() = when (val choice = editor) {
+        "groq" -> choice
+        "ollama" -> if (Engine.local && local.isFile) choice else ""
+        else -> ""
+    }
 
     fun saveGroq(key: String): Boolean {
         adopt()

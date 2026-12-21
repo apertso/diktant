@@ -13,7 +13,7 @@ import kotlin.math.*
 /** Home, Dictionary and Settings, matching the desktop apps. */
 internal class Screen(private val a: Activity) {
     private fun dp(n: Int) = a.dp(n)
-    private val root = a.col()
+    val root = a.col()
     private val pages = FrameLayout(a)
     private val nav = a.row()
     private val tabs = ArrayList<TextView>()
@@ -43,8 +43,15 @@ internal class Screen(private val a: Activity) {
     private val gap = Space(a)
     val primary = a.button("Record")
     val secondary = a.button("Cancel", 16)
-    var copy: (Entry) -> Unit = {}
+    var copy: (String) -> Unit = {}
+    var retry: (Entry) -> Unit = {}
     var more: (Entry, View) -> Unit = { _, _ -> }
+
+    // Shown on Home when the floating mic can't work.
+    private val notice = a.row()
+    private val noticeText = a.label("", 14)
+    private val noticeFix = a.button("", 14)
+    private val noticeClose = a.button("✕", 15)
 
     val dictionary = DictionaryPage(a)
     val settings = SettingsPage(a)
@@ -53,6 +60,7 @@ internal class Screen(private val a: Activity) {
         val time = a.label("", 13, muted)
         val text = a.label("", 17).apply { setLineSpacing(dp(2).toFloat(), 1.05f) }
         val issue = a.label("", 13, muted)
+        val suggestion = a.label("", 15, ink)
         val copyButton = a.button("Copy", 14)
         val moreButton = ImageButton(a).apply {
             setImageResource(R.drawable.more)
@@ -71,6 +79,7 @@ internal class Screen(private val a: Activity) {
             time.gravity = Gravity.CENTER_VERTICAL
             addView(text, MATCH_PARENT, WRAP_CONTENT)
             addView(issue.apply { setPadding(0, dp(5), 0, 0) }, MATCH_PARENT, WRAP_CONTENT)
+            addView(suggestion.apply { setPadding(0, dp(9), 0, 0) }, MATCH_PARENT, WRAP_CONTENT)
             addView(tools, LinearLayout.LayoutParams(MATCH_PARENT, dp(40)).apply { topMargin = dp(8) })
             tag = this@Row
         }
@@ -84,10 +93,16 @@ internal class Screen(private val a: Activity) {
             val row = old?.tag as? Row ?: Row()
             val entry = getItem(position)
             row.time.text = DateFormat.getTimeFormat(a).format(Date(entry.time))
-            row.text.text = entry.text
+            row.text.text = if (entry.failed) "Recording not transcribed" else entry.text
             row.issue.text = entry.issue
             row.issue.show(entry.issue.isNotEmpty())
-            row.copyButton.setOnClickListener { copy(entry) }
+            row.suggestion.show(entry.suggestion != null)
+            entry.suggestion?.let { edit ->
+                row.suggestion.text = a.titled("Suggested edit · Tap to copy", edit)
+                row.suggestion.setOnClickListener { copy(edit) }
+            }
+            row.copyButton.style(if (entry.failed) "Retry" else "Copy", if (entry.failed) 0 else R.drawable.copy, mint, green, true)
+            row.copyButton.setOnClickListener { if (entry.failed) retry(entry) else copy(entry.text) }
             row.moreButton.setOnClickListener { more(entry, it) }
             return row.view
         }
@@ -146,6 +161,18 @@ internal class Screen(private val a: Activity) {
         header.addView(privacy)
         home.addView(header, MATCH_PARENT, dp(62))
 
+        notice.background = a.surface(mint, 16)
+        notice.gravity = Gravity.CENTER_VERTICAL
+        notice.setPadding(dp(14), dp(8), dp(8), dp(8))
+        notice.addView(noticeText, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(10) })
+        notice.addView(noticeFix, dp(92), dp(44))
+        noticeClose.setTextColor(muted)
+        noticeClose.background = null
+        noticeClose.contentDescription = "Dismiss"
+        notice.addView(noticeClose, dp(44), dp(44))
+        notice.show(false)
+        home.addView(notice, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(10) })
+
         val card = a.card()
         val top = a.row()
         top.fill(heading.apply { gravity = Gravity.CENTER_VERTICAL })
@@ -183,7 +210,18 @@ internal class Screen(private val a: Activity) {
         home.addView(buttons, MATCH_PARENT, dp(60))
     }
 
+    /** An empty [text] hides the card. Without [dismiss] it stays until the problem is fixed. */
+    fun notice(text: CharSequence, action: String = "", fix: () -> Unit = {}, dismiss: (() -> Unit)? = null) {
+        noticeText.text = text
+        noticeFix.style(action, 0, green, white, true)
+        noticeFix.setOnClickListener { fix() }
+        noticeClose.setOnClickListener { dismiss?.invoke() }
+        noticeClose.show(dismiss != null)
+        layout()
+    }
+
     private fun layout() {
+        notice.show(noticeText.text.isNotEmpty() && !recording)
         // Stop stays reachable: no other page opens during a recording.
         nav.show(!compact && !recording)
         header.show(a.resources.configuration.let { it.orientation != Configuration.ORIENTATION_LANDSCAPE || it.screenHeightDp >= 510 })
@@ -214,7 +252,7 @@ internal class Screen(private val a: Activity) {
     fun refresh() {
         val settings = Recognition(a)
         val azure = settings.configured
-        val groq = settings.cleanup && settings.groqKey != null
+        val groq = settings.cleanup == "groq" && settings.groqKey != null
         privacy.text = (if (azure) "Azure" else "GigaAM") + if (groq) " + Groq" else if (azure) " · Cloud" else " · Offline"
         emptyHelp.text = if (azure) "Speak in any supported language.\nAzure receives audio after Stop."
             else "GigaAM runs on this phone.\nSet up Azure in Settings for more languages."

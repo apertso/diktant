@@ -17,10 +17,14 @@ pub struct Settings {
     pub shortcut: String,
     pub device: String,
     pub use_azure: bool,
+    pub cohere: bool, // Local offline preference. Sync still selects cloud vs offline.
     pub azure_resource: String,
     /// "raw", "ollama" or "groq". Diktant defaults to raw dictation.
     pub editor: String,
     pub bar: bool,
+    /// Edge the capsule is docked to and a point on its monitor. Never synced.
+    pub dock: String,
+    pub dock_screen: Option<(i32, i32)>,
     pub dictionary: BTreeMap<String, String>,
     pub check_updates: bool,
     pub relay: String, // Retain the old relay preference without connecting to it.
@@ -31,7 +35,8 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             shortcut: "Ctrl + Win".into(), device: "System default".into(), editor: "raw".into(), bar: true,
-            use_azure: true, azure_resource: String::new(),
+            dock: "bottom".into(), dock_screen: None,
+            use_azure: true, cohere: false, azure_resource: String::new(),
             dictionary: BTreeMap::new(), check_updates: true, relay: String::new(), skipped_build: 0,
         }
     }
@@ -93,8 +98,13 @@ fn write_atomic(path: &PathBuf, data: &[u8]) -> std::io::Result<()> {
 }
 
 impl Settings {
+    pub fn speech_index(&self) -> usize {
+        if self.use_azure { 0 } else if self.cohere && cfg!(target_arch = "x86_64") { 2 } else { 1 }
+    }
+
     pub fn recognition_name(&self) -> &'static str {
-        if !self.use_azure { "GigaAM" }
+        if self.speech_index() == 2 { "Cohere Nano" }
+        else if !self.use_azure { "GigaAM" }
         else if self.azure().is_some() { "Azure MAI 2.5 Clean" }
         else { "Azure (setup required)" }
     }
@@ -276,7 +286,7 @@ mod tests {
 
     #[test]
     fn portable_preferences_leave_device_settings_and_legacy_relay_alone() {
-        let mut settings: Settings = serde_json::from_str(r#"{"sync_groq":true,"shortcut":"F8","device":"USB","relay":"old","skipped_build":12}"#).unwrap();
+        let mut settings: Settings = serde_json::from_str(r#"{"sync_groq":true,"shortcut":"F8","device":"USB","dock":"left","relay":"old","skipped_build":12}"#).unwrap();
         let data = SyncData {
             groq: Some("example-groq".into()),
             azure: Some(AzureCredential { key: "example-azure".into(), resource: "test-resource".into() }),
@@ -287,6 +297,7 @@ mod tests {
         assert_eq!(settings.shortcut, "F8");
         assert_eq!(settings.device, "USB");
         assert_eq!(settings.skipped_build, 12);
+        assert_eq!(settings.dock, "left");
         assert_eq!(settings.relay, "old");
         assert_eq!(settings.azure_resource, "test-resource");
         assert_eq!(settings.editor, "ollama");

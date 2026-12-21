@@ -356,8 +356,9 @@ impl App {
         let editor = EDITORS.iter().find(|e| e.0 == self.settings.editor).copied().unwrap_or(EDITORS[0]);
         let mut ry = y;
         for (choice, value, key, note) in [
-            (Choice::Speech, RECOGNIZERS[usize::from(!azure)], azure.then_some(Key::Azure),
+            (Choice::Speech, RECOGNIZERS[self.settings.speech_index()], azure.then_some(Key::Azure),
                 if azure { "Microsoft receives audio. Fees may apply." }
+                else if self.settings.speech_index() == 2 { "14 languages · Auto-detect · 590 MB download" }
                 else { "Russian and English · 249 MB download" }),
             (Choice::Editor, editor.1, (editor.0 == "groq").then_some(Key::Groq), match editor.0 {
                 "groq" if self.v.groq.is_none() => "Groq needs a key to edit text. Fees may apply.",

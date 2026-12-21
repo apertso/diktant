@@ -7,12 +7,12 @@ use crate::install;
 use crate::store::{self, wide, Settings};
 use crate::draw::Surface;
 use crate::paint::{Icon, GREEN, INK, MUTED, PAPER, RAIL};
-use crate::ui::{self, BarView, Ui, F};
+use crate::ui::{self, BarView, Edge, Ui, F};
 use crate::view::{self, Act, Choice, Flag, Key, MenuItem, Popup, Stop};
-use diktant_core::asr::GigaAm;
+use crate::offline::{Kind, Offline};
 use diktant_core::azure;
 use diktant_core::editing::{self, Editor};
-use diktant_core::session::{self, Session, FRAME, LIMIT};
+use diktant_core::session::{self, FRAME, LIMIT};
 use diktant_core::google_sync::{google_automatic, google_email, google_sync, GoogleAccount, GoogleLink, GoogleLogin, GoogleUpdate, LinkPrompt, SyncData};
 use diktant_core::update::{self, Update};
 use std::cell::RefCell;
@@ -70,7 +70,11 @@ const KEYS: [(&str, u32, u32); 6] = [
     ("F9", 0, VK_F9 as u32),
 ];
 const EDITORS: [(&str, &str); 3] = [("raw", "Raw dictation"), ("ollama", "Ollama (local)"), ("groq", "Groq (cloud)")];
-const RECOGNIZERS: [&str; 2] = ["Azure MAI 2.5 Clean (cloud)", "GigaAM v4 (on device)"];
+const RECOGNIZERS: &[&str] = &[
+    "Azure MAI 2.5 Clean (cloud)", "GigaAM v4 (on device)",
+    #[cfg(target_arch = "x86_64")]
+    "Cohere Nano (on device)",
+];
 
 // Native text fields. Everything else in the window is painted.
 const E_KEY: u16 = 123; const E_HEARD: u16 = 130; const E_RESOURCE: u16 = 133; const E_AZURE: u16 = 134;
@@ -97,7 +101,7 @@ impl From<String> for Failure {
 }
 
 enum Event {
-    Model(Result<Arc<GigaAm>, String>),
+    Model(Result<Arc<Offline>, String>),
     ModelProgress(u64, u64),
     Opened,
     Finished(Result<Option<Draft>, Failure>),
@@ -150,11 +154,13 @@ struct ViewState {
 pub struct App {
     ui: Ui, main: HWND, bar: HWND, tx: Sender<Event>, rx: Receiver<Event>, e: Edits, v: ViewState, tab: usize,
     recorder: Sender<RecordCommand>,
-    settings: Settings, model: Option<Arc<GigaAm>>, stage: Stage, take: Option<Take>,
+    settings: Settings, model: Option<Arc<Offline>>, stage: Stage, take: Option<Take>,
     failed_audio: Option<FailedAudio>,
     inspector: Inspector, clipboard: Clipboard, history: Vec<Entry>,
     hotkey: Option<String>, esc: bool, chord: Chord,
     view: BarView, levels: VecDeque<f32>, notice_until: Option<Instant>, tick: u32, reveal: f32, hover: bool,
+    /// Where the left button went down on the capsule, and whether it became a drag.
+    bar_press: Option<(POINT, bool)>,
     model_cancel: Option<Arc<AtomicBool>>, model_progress: Option<(u64, u64)>, model_error: String,
     update: Option<Update>, update_note: String, update_cancel: Option<Arc<AtomicBool>>, update_file: Option<PathBuf>,
     apply_when_idle: bool, sync: Option<String>, login: Option<Arc<GoogleLogin>>, account: Option<Arc<GoogleAccount>>,
@@ -247,7 +253,7 @@ pub fn run(start_hidden: bool) -> i32 {
         let mut app = App {
             clipboard: Clipboard::new(main), inspector: Inspector::new(), ui, main, bar, tx, rx, e, v, tab: 0, settings, recorder,
             model: None, stage: Stage::Loading, take: None, failed_audio: None, history: Vec::new(), hotkey: None, esc: false, chord: Chord::default(),
-            view: BarView::Hidden, levels: VecDeque::from(vec![0.0; 23]), notice_until: None, tick: 0, reveal: 0.0, hover: false,
+            view: BarView::Hidden, levels: VecDeque::from(vec![0.0; 23]), notice_until: None, tick: 0, reveal: 0.0, hover: false, bar_press: None,
             model_cancel: None, model_progress: None, model_error: String::new(), update: None, update_note: String::new(),
             update_cancel: None, update_file: None, apply_when_idle: false, sync: store::load_sync(),
             login: None, account: None, conflict: None, link: None, linking: false, recovering: false, reconnect: false,
@@ -415,21 +421,21 @@ impl App {
     }
 
     fn start_model(&mut self) {
-        let dir = store::model_dir();
+        let kind = Kind::selected(&self.settings);
         let tx = self.tx.clone();
         self.model_error.clear();
         let cancel = Arc::new(AtomicBool::new(false));
         self.model_cancel = Some(cancel.clone());
-        if diktant_core::models::status(&dir) == diktant_core::models::State::Ready {
+        if kind.status() == diktant_core::models::State::Ready {
             self.stage = Stage::Loading;
             std::thread::spawn(move || {
-                let r = GigaAm::load(&dir).and_then(|m| m.recognize(&[0; 16000]).map(|_| m)).map(Arc::new).map_err(|e| e.0);
+                let r = kind.load().map(Arc::new);
                 post(&tx, Event::Model(r));
             });
             return;
         }
         self.stage = Stage::NoModel;
-        self.model_progress = Some((0, diktant_core::models::total_bytes()));
+        self.model_progress = Some((0, kind.bytes()));
         std::thread::spawn(move || {
             struct P(Sender<Event>, Mutex<Instant>);
             impl diktant_core::models::Progress for P {
@@ -439,10 +445,10 @@ impl App {
                 }
             }
             let p = P(tx.clone(), Mutex::new(Instant::now() - Duration::from_secs(1)));
-            let r = diktant_core::models::prepare(&dir, &diktant_core::models::default_candidates(), &p, &cancel)
+            let r = kind.prepare(&p, &cancel)
                 .map_err(|e| e.to_string())
                 .and_then(|_| if cancel.load(Ordering::Relaxed) { Err("Cancelled".into()) }
-                    else { GigaAm::load(&dir).map(Arc::new).map_err(|e| e.0) });
+                    else { kind.load().map(Arc::new) });
             post(&tx, Event::Model(r));
         });
     }
@@ -1255,7 +1261,16 @@ impl App {
                         if self.choose_hotkey(&label) { self.settings.shortcut = label; }
                     }
                     Choice::Device => if let Some(d) = self.devices().get(i) { self.settings.device = d.clone(); self.prepare_input(); },
-                    Choice::Speech => self.settings.use_azure = i == 0,
+                    Choice::Speech => {
+                        if i != self.settings.speech_index() {
+                            if let Some(cancel) = &self.model_cancel { cancel.store(true, Ordering::Relaxed); }
+                            self.model = None;
+                            self.model_progress = None;
+                            self.model_error.clear();
+                            self.settings.use_azure = i == 0;
+                            if i != 0 { self.settings.cohere = i == 2; }
+                        }
+                    }
                     Choice::Editor => if let Some(e) = EDITORS.get(i) { self.settings.editor = e.0.into(); },
                 }
                 self.save_settings();
@@ -1475,17 +1490,52 @@ impl App {
         unsafe { if animate { SetTimer(self.main, T_ANIM, 45, None); } else { KillTimer(self.main, T_ANIM); } }
         if view == BarView::Hidden { unsafe { ShowWindow(self.bar, SW_HIDE); } self.view = view; return; }
         unsafe {
-            let (w, h) = ui::bar_size(&self.ui, &view);
-            let mut work = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-            SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut work as *mut _ as _, 0);
-            // Centred on the bottom edge of the usable desktop, like the original bar.
-            let x = work.left + (work.right - work.left - w) / 2;
-            let y = work.bottom - h;
+            let mut edge = Edge::parse(&self.settings.dock);
+            let dragged = matches!(self.bar_press, Some((_, true)));
+            let (w, h, x, y);
+            if dragged {
+                // Follow the pointer, already turned the way it will land.
+                let mut p = POINT { x: 0, y: 0 };
+                GetCursorPos(&mut p);
+                edge = Edge::nearest(&work_area(Some((p.x, p.y))), p.x, p.y);
+                (w, h) = ui::bar_size(&self.ui, &view, edge);
+                (x, y) = (p.x - w / 2, p.y - h / 2);
+            } else {
+                (w, h) = ui::bar_size(&self.ui, &view, edge);
+                (x, y) = edge.place(&work_area(self.settings.dock_screen), w, h);
+            }
             let reveal = if view == BarView::Idle { self.reveal } else { 0.0 };
-            ui::present_bar(self.bar, &self.ui, &view, reveal, x, y);
+            ui::present_bar(self.bar, &self.ui, &view, edge, reveal, x, y);
             SetWindowPos(self.bar, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
         self.view = view;
+    }
+
+    fn bar_moved(&mut self) {
+        let Some((from, dragged)) = self.bar_press else { return };
+        let mut p = POINT { x: 0, y: 0 };
+        unsafe { GetCursorPos(&mut p); }
+        if !dragged && (p.x - from.x).abs() + (p.y - from.y).abs() <= self.ui.s(5) { return; }
+        self.bar_press = Some((from, true));
+        self.place_bar();
+    }
+
+    /// Ends a press on the capsule. Returns true for a click, false after a drag.
+    fn bar_released(&mut self, drop: bool) -> bool {
+        let Some((_, dragged)) = self.bar_press.take() else { return false };
+        if !dragged { return drop; }
+        if drop {
+            let mut p = POINT { x: 0, y: 0 };
+            unsafe { GetCursorPos(&mut p); }
+            self.settings.dock = Edge::nearest(&work_area(Some((p.x, p.y))), p.x, p.y).name().into();
+            self.settings.dock_screen = Some((p.x, p.y));
+            self.settings.save();
+        }
+        // The capsule left the pointer behind. A new move over it expands it again.
+        self.hover = false;
+        unsafe { SetTimer(self.main, T_HOVER, 15, None); }
+        self.place_bar();
+        false
     }
 
     fn activate(&mut self, act: Act) -> Option<After> {
@@ -1517,7 +1567,7 @@ impl App {
                 let (items, current): (Vec<String>, String) = match c {
                     Choice::Shortcut => (KEYS.iter().map(|k| k.0.to_string()).chain(["Off".to_string()]).collect(), self.settings.shortcut.clone()),
                     Choice::Device => (self.devices(), self.settings.device.clone()),
-                    Choice::Speech => (RECOGNIZERS.iter().map(|r| r.to_string()).collect(), RECOGNIZERS[usize::from(!self.settings.use_azure)].to_string()),
+                    Choice::Speech => (RECOGNIZERS.iter().map(|r| r.to_string()).collect(), RECOGNIZERS[self.settings.speech_index()].to_string()),
                     Choice::Editor => (EDITORS.iter().map(|e| e.1.to_string()).collect(),
                         EDITORS.iter().find(|e| e.0 == self.settings.editor).map_or(EDITORS[0].1, |e| e.1).to_string()),
                 };
@@ -1939,6 +1989,20 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
     DefWindowProcW(hwnd, msg, wp, lp)
 }
 
+/// Usable desktop of the monitor nearest to a point, or of the primary one.
+fn work_area(at: Option<(i32, i32)>) -> RECT {
+    unsafe {
+        let monitor = match at {
+            Some((x, y)) => MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST),
+            None => MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY),
+        };
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        GetMonitorInfoW(monitor, &mut info);
+        info.rcWork
+    }
+}
+
 unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_MOUSEACTIVATE => return MA_NOACTIVATE as LRESULT,
@@ -1949,16 +2013,32 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
                 TrackMouseEvent(&mut t);
             }
-            with_app(|app| if app.hover != on { app.hover = on; SetTimer(app.main, T_HOVER, 15, None); });
+            with_app(|app| {
+                if on { app.bar_moved(); }
+                let on = on || app.bar_press.is_some();
+                if app.hover != on { app.hover = on; SetTimer(app.main, T_HOVER, 15, None); }
+            });
             return 0;
         }
+        WM_LBUTTONDOWN => {
+            let mut p = POINT { x: 0, y: 0 };
+            GetCursorPos(&mut p);
+            with_app(|app| app.bar_press = Some((p, false)));
+            SetCapture(hwnd);
+            return 0;
+        }
+        WM_CAPTURECHANGED => { with_app(|app| app.bar_released(false)); return 0; }
         WM_LBUTTONUP => {
+            let click = with_app(|app| app.bar_released(true)).unwrap_or(false);
+            ReleaseCapture();
+            if !click { return 0; }
             with_app(|app| {
                 if matches!(app.view, BarView::Notice(_)) { app.notice_until = None; app.place_bar(); }
                 else if matches!(app.view, BarView::Idle | BarView::Recording { .. }) { app.toggle(); }
             });
             return 0;
         }
+        WM_RBUTTONDOWN if with_app(|app| app.bar_press.is_some()).unwrap_or(false) => { ReleaseCapture(); return 0; }
         WM_RBUTTONUP => {
             // Right-click cancels an active take; otherwise it opens the menu.
             let active = with_app(|app| matches!(app.stage, Stage::Starting | Stage::Recording | Stage::Processing)).unwrap_or(false);
@@ -1970,7 +2050,7 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     DefWindowProcW(hwnd, msg, wp, lp)
 }
 
-enum Input { Azure, Offline(Arc<GigaAm>), Retry(Arc<[i16]>) }
+enum Input { Azure, Offline(Arc<Offline>), Retry(Arc<[i16]>) }
 
 enum RecordCommand {
     Prepare(String),
@@ -2082,7 +2162,7 @@ fn record(mode: Input, take: &Shared, input: &mut Option<Source>, settings: Sett
         }
     };
     post(tx, Event::Opened);
-    let mut local = if let Input::Offline(model) = mode { Some(Session::new(model, None)) } else { None };
+    let mut local = if let Input::Offline(model) = mode { Some(model.session()) } else { None };
     let azure = if local.is_none() { settings.azure() } else { None };
     if let Some(client) = &azure { client.warm_up(); }
     if Editor::parse(&settings.editor) == Editor::Groq { editing::warm_groq(); }
@@ -2118,7 +2198,7 @@ fn record(mode: Input, take: &Shared, input: &mut Option<Source>, settings: Sett
         let t = local.finish().map_err(|_| "Couldn’t transcribe. Try again.".to_string())?;
         if take.discard.load(Ordering::Relaxed) { return Ok(None); }
         if t.text.trim().is_empty() { return Err("No speech detected".to_string().into()); }
-        let transcript = Transcript { text: t.text, seconds: t.seconds, recognition: "GigaAM", stopped, recognizing };
+        let transcript = Transcript { text: t.text, seconds: t.seconds, recognition: settings.recognition_name(), stopped, recognizing };
         return Ok(Some(cleanup::finish(transcript, settings, tx)));
     }
     if !session::has_speech(&audio) { return Err("No speech detected".to_string().into()); }

@@ -178,13 +178,14 @@ class DictationService : AccessibilityService() {
         bubble.recording()
         // Queue warm-up before the first phrase. Capture starts immediately, even cold.
         val loaded = Engine.speech.submit { Engine.prepare(filesDir) }
+        val recognition = Recognition(this)
         fun active(block: () -> Unit) = mainExecutor.execute {
             if (connected && capture === current) block()
         }
         worker.execute {
             var error = "Microphone unavailable. Check microphone access."
             try {
-                Take(Recognition(this)).use { take ->
+                Take(recognition).use { take ->
                     current.read(take, {}, { rms ->
                         val frames = current.count
                         active {
@@ -199,13 +200,17 @@ class DictationService : AccessibilityService() {
                     current.stopped = true
                     active { bubble.finishing() }
                     error = "Speech model unavailable. Open Diktant to retry."
-                    loaded.get()
+                    if (!recognition.configured) loaded.get()
                     error = "Couldn’t transcribe. Please try again."
                     val draft = take.finish()
                     active {
                         capture = null
                         bubble.idle()
-                        if (draft.text.isBlank()) {
+                        if (draft.audio != null && draft.text.isBlank()) {
+                            target.cancel()
+                            History.add(draft)
+                            notice("${draft.issue}. Open Diktant to retry.")
+                        } else if (draft.text.isBlank()) {
                             target.cancel()
                             notice(if (current.peak == 0.0) "No microphone signal. Check mic access."
                                 else "No speech detected.")

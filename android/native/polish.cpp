@@ -1,6 +1,8 @@
 #include "common.h"
 #include <llama.h>
 #include <atomic>
+#include <asm/hwcap.h>
+#include <sys/auxv.h>
 
 namespace {
 // Access the model only from the editor executor. The UI can invalidate
@@ -75,6 +77,19 @@ std::string edit(const std::string& prompt, int request) {
 
 extern "C" JNIEXPORT jint JNICALL
 Java_app_diktant_Native_nextEdit(JNIEnv*, jobject) { return ++generation; }
+
+// The model code is built for these instructions (GGML_CPU_ARM_ARCH). Older phones would crash.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_diktant_Native_supported(JNIEnv*, jobject) {
+    constexpr unsigned long base = HWCAP_ASIMDDP | HWCAP_ASIMDHP | HWCAP_FPHP;
+    return (getauxval(AT_HWCAP) & base) == base && (getauxval(AT_HWCAP2) & HWCAP2_I8MM);
+}
+
+// Load the model while the user is still speaking.
+extern "C" JNIEXPORT void JNICALL
+Java_app_diktant_Native_warm(JNIEnv* env, jobject, jbyteArray path) {
+    try { prepare(bytes(env, path)); } catch (const std::exception&) {} // polish() reports the failure
+}
 
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_app_diktant_Native_polish(JNIEnv* env, jobject, jbyteArray path, jbyteArray prompt, jint request) {

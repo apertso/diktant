@@ -56,16 +56,23 @@ pub fn has_speech(pcm: &[i16]) -> bool {
 }
 
 impl Session {
-    pub fn new(model: Arc<GigaAm>, preview: Option<Preview>) -> Self {
+    /// Without a local model the take only counts speech, and Azure must transcribe it.
+    pub fn new(model: Option<Arc<GigaAm>>, preview: Option<Preview>) -> Self {
+        Self::with_recognizer(model.map(|m| move |pcm: &[i16]| m.recognize(pcm).map_err(|e| e.0)), preview)
+    }
+
+    pub fn with_recognizer<F>(model: Option<F>, preview: Option<Preview>) -> Self
+    where F: Fn(&[i16]) -> Result<String, String> + Send + 'static {
         let (tx, jobs) = channel::<Vec<i16>>();
         let (done, rx) = channel();
         let cancelled = Arc::new(AtomicBool::new(false));
         let stop = cancelled.clone();
-        let worker = std::thread::Builder::new().name("diktant-asr".into()).spawn(move || {
+        let offline = model.is_some();
+        let worker = model.map(|model| std::thread::Builder::new().name("diktant-asr".into()).spawn(move || {
             let mut partial = String::new();
             for pcm in jobs {
                 if stop.load(Ordering::Relaxed) { break; }
-                let result = model.recognize(&pcm).map_err(|e| e.0);
+                let result = model(&pcm);
                 if let (Ok(line), Some(preview)) = (&result, &preview) {
                     if !line.is_empty() {
                         if !partial.is_empty() { partial.push(' '); }
@@ -75,11 +82,11 @@ impl Session {
                 }
                 if done.send(result).is_err() { break; }
             }
-        }).expect("speech worker");
+        }).expect("speech worker"));
         Session {
             azure: None,
             vad: Vad::new(), frames: Vec::with_capacity(MAX_SEGMENT * FRAME), speech: Vec::with_capacity(MAX_SEGMENT),
-            quiet: 0, count: 0, jobs: 0, cancelled, tx: Some(tx), rx, worker: Some(worker),
+            quiet: 0, count: 0, jobs: 0, cancelled, tx: offline.then_some(tx), rx, worker,
         }
     }
 
@@ -127,7 +134,7 @@ impl Session {
         if self.speech[..end].iter().filter(|&&v| v).count() >= MIN_VOICED {
             if let Some(tx) = &self.tx {
                 if tx.send(self.frames[..end * FRAME].to_vec()).is_ok() { self.jobs += 1; }
-            }
+            } else { self.jobs += 1; }
         }
         self.frames.drain(..end * FRAME);
         self.speech.drain(..end);
@@ -147,9 +154,11 @@ impl Session {
                 Ok(text) => return Ok(Transcript {
                     text, seconds, finish_ms: started.elapsed().as_millis() as u32, segments: 1, recognition_issue,
                 }),
+                Err(reason) if self.worker.is_none() => return Err(reason.into()),
                 Err(reason) => recognition_issue = format!("{reason} · Used GigaAM"),
             }
         }
+        if self.jobs > 0 && self.worker.is_none() { return Err("Speech model unavailable".into()); }
         let mut lines = Vec::with_capacity(self.jobs);
         for _ in 0..self.jobs {
             match self.rx.recv() {
@@ -173,5 +182,27 @@ impl Drop for Session {
         // Cancellation: skip queued segments and let the worker exit on its own.
         self.cancelled.store(true, Ordering::Relaxed);
         self.tx = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_take_without_a_local_model_reports_speech_it_cannot_transcribe() {
+        let mut silent = Session::new(None, None);
+        for _ in 0..100 { silent.add(&[0; FRAME]); }
+        assert_eq!(silent.finish().ok().map(|t| t.text), Some(String::new()));
+
+        let mut spoken = Session::new(None, None);
+        for i in 0..100 {
+            let frame: Vec<i16> = (0..FRAME).map(|n| {
+                let t = (i * FRAME + n) as f64 / 16000.0;
+                ((t * 180.0 * 6.283).sin() * 9000.0 + (t * 720.0 * 6.283).sin() * 6000.0) as i16
+            }).collect();
+            spoken.add(&frame);
+        }
+        assert_eq!(spoken.finish().err().as_deref(), Some("Speech model unavailable"));
     }
 }

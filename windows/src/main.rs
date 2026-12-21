@@ -10,6 +10,8 @@
 #[cfg(windows)]
 mod app;
 #[cfg(windows)]
+mod offline;
+#[cfg(windows)]
 mod audio;
 #[cfg(windows)]
 mod deliver;
@@ -106,8 +108,9 @@ fn cli(args: &[String]) -> i32 {
             println!("Speech model: not required for Azure");
             s.azure().is_some()
         } else {
-            let dir = store::model_dir();
-            let state = diktant_core::models::status(&dir);
+            let model = offline::Kind::selected(&s);
+            let dir = model.dir();
+            let state = model.status();
             println!("Speech model: {}", match state { diktant_core::models::State::Ready => "ready".to_string(), diktant_core::models::State::Missing { bytes } => format!("missing ({bytes} bytes to verify or download)") });
             println!("Model folder: {}", dir.display());
             state == diktant_core::models::State::Ready
@@ -120,21 +123,21 @@ fn cli(args: &[String]) -> i32 {
         });
         match query::ask(app::IPC_STATUS, &[]) {
             Ok(v) if v["ready"] == true => println!("App: running, ready"),
-            Ok(v) if v["stage"] == "NeedsSetup" => println!("App: running, set up Azure or choose GigaAM in Settings"),
+            Ok(v) if v["stage"] == "NeedsSetup" => println!("App: running, set up Azure or choose an offline model in Settings"),
             Ok(v) => println!("App: running, busy ({})", v["stage"].as_str().unwrap_or("?")),
             Err(e) => println!("App: {e}"),
         }
         return if ready { 0 } else { 1 };
     }
-    let dir = store::model_dir();
-    let state = diktant_core::models::status(&dir);
+    let kind = offline::Kind::selected(&store::Settings::load());
+    let state = kind.status();
     let files: Vec<&String> = args.iter().skip_while(|a| *a != "--transcribe").skip(1).collect();
-    if state != diktant_core::models::State::Ready { eprintln!("Speech model missing. Choose GigaAM in Settings to prepare it."); return 1; }
-    let model = match diktant_core::asr::GigaAm::load(&dir) { Ok(m) => std::sync::Arc::new(m), Err(e) => { eprintln!("{e}"); return 1; } };
+    if state != diktant_core::models::State::Ready { eprintln!("Speech model missing. Choose an offline model in Settings to prepare it."); return 1; }
+    let model = match kind.load() { Ok(m) => std::sync::Arc::new(m), Err(e) => { eprintln!("{e}"); return 1; } };
     for f in files {
         let Ok(b) = std::fs::read(f) else { eprintln!("{f}: unreadable"); continue };
         let pcm: Vec<i16> = b.get(44..).unwrap_or_default().chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
-        let mut s = diktant_core::session::Session::new(model.clone(), None);
+        let mut s = model.session();
         for frame in pcm.chunks(diktant_core::session::FRAME) { s.add(frame); }
         match s.finish() { Ok(t) => println!("{f}\t{}", t.text), Err(e) => eprintln!("{f}: {e}") }
     }

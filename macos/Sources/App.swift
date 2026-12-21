@@ -1,29 +1,50 @@
 import AppKit
 import ApplicationServices
+import Combine
+import ServiceManagement
+import SwiftUI
 
-/// Menu bar app. The take pipeline matches Windows: capture → shared core
-/// segmentation and GigaAM → optional editing → dictionary → paste into the
-/// field that was focused when recording started.
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    enum Stage { case loading, noModel, idle, recording, processing }
+/// Menu bar app with the same window and capsule as Windows. The take pipeline
+/// also matches: capture → shared core segmentation → Azure or GigaAM →
+/// optional editing → dictionary → paste into the app that was in front at Start.
+final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
+    enum Stage { case idle, recording, processing }
+    enum Model { case loading, missing(UInt64), failed(String), ready }
+    enum Tab { case home, dictionary, settings }
 
-    private var settings = Settings.load()
+    // The window reads these. Every change ends in refresh().
+    private(set) var settings = Settings.load()
+    private(set) var stage = Stage.idle
+    private(set) var model = Model.loading
+    private(set) var download: CancelToken?
+    private(set) var history: [Dictated] = []
+    private(set) var failed: FailedAudio?
+    private(set) var retrying = false
+    private(set) var flash = ""
+    private(set) var shortcutIssue = ""
+    private(set) var update: UpdateInfo?
+    private(set) var updateNote = ""
+    private(set) var updating = false
+    private(set) var azureSaved = false
+    private(set) var groqSaved = false
+    private(set) var groqReady = false
+    var tab = Tab.home { didSet { refresh() } }
+
     private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let keys = HotKeys()
     private let mic = Microphone()
+    private let bar = FloatingBar()
     private let work = DispatchQueue(label: "diktant.work")
+    // Separate, so a model download never holds up a dictation.
+    private let takes = DispatchQueue(label: "diktant.takes", qos: .userInitiated)
     private var engine: Engine?
-    private var dictation: Dictation?
-    private var stage = Stage.loading { didSet { refresh() } }
+    private var take: Take?
+    // Changes with every take, retry and cancellation, so late results are ignored.
+    private var turn = 0
     private var target: NSRunningApplication?
     private var started = Date()
     private var pressedAt = Date()
-    private var download: CancelToken?
-    private var update: UpdateInfo?
-    private var message = "Loading speech model…"
-    private var history: [(time: Date, text: String, original: String)] = []
-    private var bar: NSPanel?
-    private var barLabel = NSTextField(labelWithString: "")
+    private var progress = ""
     private var window: NSWindow?
     // The old relay's "sync" Keychain entry remains untouched.
     private var sync = Keychain.read("google-sync")
@@ -35,92 +56,138 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var syncing = false
     private var reconnect = false
     private var syncNote = ""
-    private weak var syncStatus: NSTextField?
-    private weak var syncPrimary: NSButton?
-    private weak var syncExit: NSButton?
     private var conflict: (SyncData, GoogleUpdate)?
-    private var refreshPortable: ((SyncData, SyncData) -> Void)?
-    private weak var groqField: NSSecureTextField?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         try? FileManager.default.createDirectory(at: Paths.models, withIntermediateDirectories: true)
-        status.button?.image = NSImage(systemSymbolName: "mic", accessibilityDescription: "Diktant")
+        NSApp.mainMenu = editMenu()
         keys.pressed = { [weak self] in self?.hotKeyDown() }
         keys.released = { [weak self] in self?.hotKeyUp() }
         keys.cancel = { [weak self] in self?.cancel() }
-        if !keys.choose(settings.shortcut) { message = "\(settings.shortcut) is in use · choose another shortcut" }
+        if !keys.choose(settings.shortcut) { shortcutIssue = "\(settings.shortcut) is in use by another app. Choose another shortcut." }
+        bar.center = settings.barCenter.flatMap { $0.count == 2 ? NSPoint(x: $0[0], y: $0[1]) : nil }
+        bar.clicked = { [weak self] in self?.toggle() }
+        bar.moved = { [weak self] point in
+            self?.settings.barCenter = [point.x, point.y]
+            self?.settings.save()
+        }
+        bar.rightClicked = { [weak self] event, view in
+            guard let self else { return }
+            if self.stage != .idle { self.cancel() }
+            else if let menu = self.status.menu { NSMenu.popUpContextMenu(menu, with: event, for: view) }
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.bar.place()
+        }
+        loadKeys()
         loadModel()
         syncNow()
         Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            guard let self, self.stage != .recording && self.stage != .processing else { return }
+            guard let self, self.stage == .idle else { return }
             self.syncNow()
         }
         if settings.checkUpdates { checkUpdate(manual: false) }
         Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
             if self?.settings.checkUpdates == true { self?.checkUpdate(manual: false) }
         }
+        refresh()
+    }
+
+    /// Opening the app again from Finder or Spotlight shows its window.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWindow(.home)
+        return false
+    }
+
+    /// Without this menu ⌘C and ⌘V do nothing in the window's text fields.
+    private func editMenu() -> NSMenu {
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let app = NSMenu(title: "Diktant")
+        app.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        app.addItem(withTitle: "Quit Diktant", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let menu = NSMenu()
+        for part in [app, edit] {
+            let item = NSMenuItem()
+            item.submenu = part
+            menu.addItem(item)
+        }
+        return menu
     }
 
     // MARK: Model
 
     private var modelDir: String { Paths.models.path }
 
+    /// Azure needs no model on this Mac. GigaAM then only covers for it when it is available.
+    var cloud: Bool { settings.useAzure != false && azureSaved && !(settings.azureResource ?? "").isEmpty }
+    var usable: Bool { engine != nil || cloud }
+    /// Azure is chosen but not set up, and there is no local model to use instead.
+    var needsSetup: Bool {
+        if case .loading = model { return false }
+        return !usable && download == nil && settings.useAzure != false
+    }
+
     private func loadModel() {
-        stage = .loading
+        model = .loading
+        refresh()
         let dir = modelDir
         work.async {
             let s = modelStatus(dir: dir)
-            if !s.ready && s.missingBytes > 0 {
-                // Reuse a verified Hugging Face cache copy if one exists; otherwise ask before downloading.
-                let reusable = defaultModelCandidates()
-                if reusable.isEmpty { return self.main { self.noModel(s.missingBytes) } }
+            // Reuse a verified Hugging Face cache copy if one exists; otherwise ask before downloading.
+            if !s.ready, s.missingBytes > 0, defaultModelCandidates().isEmpty {
+                return self.main {
+                    self.model = .missing(s.missingBytes)
+                    self.refresh()
+                    if !self.cloud { self.showWindow(.home) }
+                }
             }
-            self.prepare(silentIfMissing: true)
+            self.main { self.prepare() }
         }
     }
 
-    private func noModel(_ bytes: UInt64) {
-        message = "Download GigaAM once (\(mb(bytes))) for offline recognition and fallback."
-        stage = .noModel
-    }
-
-    private func prepare(silentIfMissing: Bool = false) {
+    func prepare() {
+        guard download == nil else { return }
         let token = CancelToken()
         download = token
+        progress = ""
+        refresh()
         let dir = modelDir
-        main { self.stage = .loading }
         work.async {
             do {
                 try prepareModels(dir: dir, candidates: defaultModelCandidates(), listener: Progress { done, total in
-                    self.main { self.message = "Downloading speech model · \(mb(done)) of \(mb(total))"; self.refresh() }
+                    self.main { self.progress = "Downloading speech model… \(done * 100 / max(total, 1))%"; self.refresh() }
                 }, cancel: token)
                 let e = try Engine(dir: dir)
                 self.main {
                     self.engine = e
                     self.download = nil
-                    self.message = "Ready · \(self.settings.shortcut) to dictate"
-                    self.stage = .idle
+                    self.model = .ready
+                    self.refresh()
                 }
             } catch {
+                let s = modelStatus(dir: dir)
                 self.main {
                     self.download = nil
-                    let s = modelStatus(dir: dir)
-                    self.message = "Speech model not ready · \(describe(error))"
-                    self.stage = s.ready ? .loading : .noModel
+                    self.model = s.ready ? .failed(describe(error)) : .missing(s.missingBytes)
+                    if !token.isCancelled() { self.notice("Speech model not ready · \(describe(error))") }
+                    self.refresh()
                 }
             }
         }
     }
 
+    func cancelDownload() { download?.cancel() }
+
     // MARK: Dictation
 
     private func hotKeyDown() {
         pressedAt = Date()
-        switch stage {
-        case .idle: start()
-        case .recording: stop()
-        default: break
-        }
+        toggle()
     }
 
     /// Hold longer than 360 ms for push-to-talk, as on Windows.
@@ -128,93 +195,172 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if stage == .recording, Date().timeIntervalSince(started) > 0.36, pressedAt.timeIntervalSince(started) < 0.05 { stop() }
     }
 
+    func toggle() {
+        switch stage {
+        case .recording: stop()
+        case .processing: break
+        case .idle:
+            if usable { start() } else { showWindow(needsSetup ? .settings : .home) }
+        }
+    }
+
+    private func azureLogin() -> (resource: String, key: String)? {
+        guard cloud, let resource = settings.azureResource, let key = Keychain.read("azure") else { return nil }
+        return (resource, key)
+    }
+
     private func start() {
-        guard let engine else { return }
         Microphone.requestAccess { ok in
+            guard self.stage == .idle else { return }
             guard ok else { return self.notice("Allow microphone access in System Settings → Privacy & Security") }
-            self.target = NSWorkspace.shared.frontmostApplication
-            let d = Dictation(engine: engine, listener: Preview { _ in })
-            if self.settings.useAzure != false, let resource = self.settings.azureResource,
-               let key = Keychain.read("azure") {
-                d.useAzure(resource: resource, key: key)
-            }
-            self.dictation = d
+            let login = self.azureLogin()
+            guard self.engine != nil || login != nil else { return self.notice("Couldn’t read the Azure key from Keychain") }
+            let front = NSWorkspace.shared.frontmostApplication
+            self.target = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
+            let take = Take(engine: self.engine, azure: login)
             do {
-                try self.mic.start { frame in
-                    _ = d.add(pcm: frame)
-                    if d.atLimit() { self.main { self.stop() } }
+                try self.mic.start(device: self.settings.microphone) { frame in
+                    let level = take.add(frame)
+                    let full = take.dictation.atLimit()
+                    self.main {
+                        guard self.take === take, self.stage == .recording else { return }
+                        self.bar.push(level)
+                        if full { self.stop() }
+                    }
                 }
-            } catch { self.dictation = nil; return self.notice(describe(error)) }
+            } catch { return self.notice(describe(error)) }
+            if self.settings.editor == "groq" { warmGroq() }
+            self.take = take
             self.started = Date()
             self.keys.escapeActive(true)
             self.stage = .recording
-            self.tick()
+            self.refresh()
         }
     }
 
-    private func tick() {
-        guard stage == .recording else { return }
-        let s = Int(Date().timeIntervalSince(started))
-        barLabel.stringValue = String(format: "● %02d:%02d  · Esc to cancel", s / 60, s % 60)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.tick() }
+    func cancel() {
+        guard stage != .idle else { return }
+        if stage == .recording, let take { mic.stop({ _ in }) { take.dictation.cancel() } }
+        notice("")
     }
 
-    private func cancel() {
-        guard stage == .recording, let d = dictation else { return }
-        keys.escapeActive(false)
-        mic.stop({ _ in }) { d.cancel() }
-        dictation = nil
-        notice("Cancelled")
+    private func cleanup() -> Cleanup {
+        Cleanup(editor: settings.editor, key: settings.editor == "groq" ? Keychain.groq()?.key : nil,
+                dictionary: settings.dictionary, stopped: Date())
     }
 
-    private func stop() {
-        guard stage == .recording, let d = dictation else { return }
-        keys.escapeActive(false)
+    func stop() {
+        guard stage == .recording, let take else { return }
         stage = .processing
-        let stopped = Date()
-        let editor = settings.editor
-        let dictionary = settings.dictionary
-        let key = Keychain.groq()?.key ?? ""
-        mic.stop({ frame in _ = d.add(pcm: frame) }) {
-            self.work.async {
-                do {
-                    let t = try d.finish()
-                    var text = t.text
-                    var notes = [t.recognitionIssue]
-                    if !text.isEmpty, editor != "raw" {
-                        // Groq must answer within the one-second budget from Stop; otherwise keep the draft.
-                        let budget = editor == "groq" ? max(0, 940 - Int(Date().timeIntervalSince(stopped) * 1000)) : 8000
-                        if budget > 0 {
-                            let r = editText(text: text, editor: editor, key: key, deadlineMs: UInt64(budget))
-                            text = r.text
-                            if !r.issue.isEmpty { notes.append("Kept draft · \(r.issue)") }
-                        } else { notes.append("Kept draft · editor timed out") }
-                    }
-                    text = applyDictionary(text: text, dictionary: dictionary)
-                    let original = t.text
-                    let note = notes.filter { !$0.isEmpty }.joined(separator: " · ")
-                    self.main {
-                        self.dictation = nil
-                        if text.isEmpty { return self.notice("No speech detected") }
-                        self.history.insert((Date(), text, original), at: 0)
-                        if self.history.count > 40 { self.history.removeLast() }
-                        self.deliver(text, note: note)
-                    }
-                } catch {
-                    self.main { self.dictation = nil; self.notice("Couldn’t transcribe · \(describe(error))") }
-                }
+        turn += 1
+        let current = turn
+        let job = cleanup()
+        refresh()
+        mic.stop({ frame in _ = take.add(frame) }) {
+            self.takes.async {
+                let result = Result { try job.run(take.dictation.finish()) }
+                self.main { if self.turn == current { self.finished(take, result) } }
             }
         }
     }
 
-    /// Paste only into the app that was frontmost at Start. The clipboard is restored afterwards.
-    private func deliver(_ text: String, note: String) {
-        guard let target, NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier else {
-            return notice("Not inserted · focus changed. Copy from the menu.")
+    private func finished(_ take: Take, _ result: Result<Cleanup.Result, Error>) {
+        switch result {
+        case .failure(let error):
+            guard take.azure, !take.audio.isEmpty else { return notice("Couldn’t transcribe · \(describe(error))") }
+            keepOnly(FailedAudio(pcm: take.audio, reason: describe(error)))
+            notice("\(describe(error)) · Retry from Home")
+        case .success(let r):
+            guard !r.text.isEmpty else { return notice("No speech detected") }
+            var entry = Dictated(original: r.original, text: r.text, issue: "")
+            if take.azure, !r.recognition.isEmpty {
+                keepOnly(nil)
+                entry.audio = take.audio
+            }
+            let problem = deliver(r.text)
+            entry.issue = [problem ?? "", r.recognition, r.issue].filter { !$0.isEmpty }.joined(separator: " · ")
+            add(entry, r.late)
+            if let problem { notice(target == nil ? "Text ready · Copy it from Home" : "\(problem). Copy it from Home") }
+            else if r.late != nil { notice("Draft inserted · Check Home for edits") }
+            else { notice(entry.issue.isEmpty ? "" : "Inserted · \(entry.issue)") }
+        }
+    }
+
+    /// Keeps audio only for the latest recording that Azure missed.
+    private func keepOnly(_ audio: FailedAudio?) {
+        failed = audio
+        for i in history.indices { history[i].audio = nil }
+    }
+
+    private func add(_ entry: Dictated, _ late: LateEdit?) {
+        history.insert(entry, at: 0)
+        if history.count > 40 { history.removeLast() }
+        offer(late, for: entry)
+    }
+
+    /// Shows a late edit next to the text it belongs to. It never replaces that text.
+    private func offer(_ late: LateEdit?, for entry: Dictated) {
+        late?.suggest(unless: entry.text) { text in
+            self.main {
+                guard let i = self.history.firstIndex(where: { $0.id == entry.id }), self.history[i].text == entry.text else { return }
+                self.history[i].suggestion = text
+                self.refresh()
+            }
+        }
+    }
+
+    /// Sends the kept recording to Azure again. The result stays on Home, because the text field has moved on.
+    func retry(_ entry: Dictated? = nil) {
+        guard stage == .idle, let pcm = entry?.audio ?? failed?.pcm, let login = azureLogin() else { return }
+        stage = .processing
+        retrying = true
+        turn += 1
+        let current = turn
+        let job = cleanup()
+        refresh()
+        takes.async {
+            let result = Result { () throws -> Cleanup.Result in
+                let take = Take(engine: nil, azure: login)
+                _ = take.add(pcm)
+                return try job.run(take.dictation.finish())
+            }
+            self.main { if self.turn == current { self.retried(entry, pcm, result) } }
+        }
+    }
+
+    private func retried(_ entry: Dictated?, _ pcm: [Int16], _ result: Result<Cleanup.Result, Error>) {
+        switch result {
+        case .failure(let error):
+            if entry == nil { failed = FailedAudio(pcm: pcm, reason: describe(error)) }
+            notice("\(describe(error)) · Recording kept")
+        case .success(let r):
+            guard !r.text.isEmpty else { return notice("No speech detected") }
+            if let entry {
+                guard let i = history.firstIndex(where: { $0.id == entry.id }) else { return notice("") }
+                history[i].original = r.original
+                history[i].text = r.text
+                history[i].issue = r.issue
+                history[i].suggestion = nil
+                history[i].audio = nil
+                offer(r.late, for: history[i])
+            } else {
+                failed = nil
+                add(Dictated(original: r.original, text: r.text, issue: r.issue), r.late)
+            }
+            notice("Text ready · Copy it from Home")
+        }
+    }
+
+    /// Pastes only into the app that was in front at Start. The clipboard is restored afterwards.
+    /// Returns why the text was not inserted.
+    private func deliver(_ text: String) -> String? {
+        guard let target else { return "Not inserted · No text field at start" }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier else {
+            return "Not inserted · Focus changed"
         }
         guard AXIsProcessTrusted() else {
-            AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-            return notice("Allow Diktant in Accessibility to insert text. Copy from the menu.")
+            allowAccessibility()
+            return "Not inserted · Accessibility access is off"
         }
         let board = NSPasteboard.general
         let saved = board.pasteboardItems?.map { item -> NSPasteboardItem in
@@ -235,52 +381,151 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
             if board.changeCount == change { board.clearContents(); if !saved.isEmpty { board.writeObjects(saved) } }
         }
-        notice(note.isEmpty ? "Inserted" : note)
+        return nil
     }
 
-    private func copy(_ text: String) {
+    var canInsert: Bool { AXIsProcessTrusted() }
+
+    func allowAccessibility() {
+        AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+    }
+
+    func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
 
+    func remove(_ entry: Dictated) { history.removeAll { $0.id == entry.id }; refresh() }
+    func clearHistory() { history.removeAll(); refresh() }
+    func discardFailed() { failed = nil; refresh() }
+
+    /// Ends the current take and shows a short message in the capsule and on Home.
     private func notice(_ text: String) {
-        message = text
-        stage = engine == nil ? (modelStatus(dir: modelDir).ready ? .loading : .noModel) : .idle
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-            guard let self, self.message == text, self.stage == .idle else { return }
-            self.message = "Ready · \(self.settings.shortcut) to dictate"
+        turn += 1
+        take = nil
+        retrying = false
+        keys.escapeActive(false)
+        stage = .idle
+        flash = text
+        refresh()
+        guard !text.isEmpty else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.7) { [weak self] in
+            guard let self, self.flash == text else { return }
+            self.flash = ""
             self.refresh()
         }
     }
 
+    // MARK: Settings
+
+    /// Reading Keychain can be slow, so only look when something may have changed.
+    private func loadKeys() {
+        azureSaved = Keychain.read("azure") != nil
+        groqSaved = Keychain.read("groq") != nil
+        groqReady = Keychain.groq() != nil
+    }
+
+    /// Saves a preference. Those shared with other devices also start a sync.
+    func set<T>(_ key: WritableKeyPath<Settings, T>, _ value: T, sync shared: Bool = true) {
+        settings[keyPath: key] = value
+        settings.save()
+        refresh()
+        if shared { syncNow() }
+    }
+
+    func chooseShortcut(_ label: String) {
+        if keys.choose(label) {
+            shortcutIssue = ""
+            set(\.shortcut, label, sync: false)
+        } else {
+            shortcutIssue = "\(label) is in use by another app."
+            _ = keys.choose(settings.shortcut)
+            refresh()
+        }
+    }
+
+    func chooseMicrophone(_ input: AudioInput?) {
+        settings.microphone = input?.uid
+        set(\.microphoneName, input?.name, sync: false)
+    }
+
+    /// Returns what is wrong, or nil once the key is saved.
+    func saveAzure(_ resource: String, _ key: String) -> String? {
+        let name = azureResourceName(value: resource)
+        let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return "Enter an Azure resource name or Foundry project URL." }
+        guard !value.isEmpty, value.utf8.allSatisfy({ (33...126).contains($0) }) else { return "Enter the API key for this resource." }
+        guard Keychain.write("azure", value) else { return "Couldn’t save the key in Keychain." }
+        loadKeys()
+        set(\.azureResource, name)
+        return nil
+    }
+
+    func removeAzure() -> String? {
+        guard Keychain.delete("azure") else { return "Couldn’t remove the key from Keychain." }
+        loadKeys()
+        settings.azureResource = nil
+        set(\.useAzure, false)
+        return nil
+    }
+
+    func saveGroq(_ key: String) -> String? {
+        let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, value.utf8.allSatisfy({ (33...126).contains($0) }) else { return "Enter your Groq API key." }
+        guard Keychain.write("groq", value) else { return "Couldn’t save the key in Keychain." }
+        loadKeys()
+        refresh()
+        syncNow()
+        return nil
+    }
+
+    func removeGroq() -> String? {
+        guard Keychain.delete("groq") else { return "Couldn’t remove the key from Keychain." }
+        loadKeys()
+        refresh()
+        syncNow()
+        return nil
+    }
+
+    var opensAtLogin: Bool { SMAppService.mainApp.status == .enabled }
+
+    func openAtLogin(_ on: Bool) {
+        do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
+        catch { notice("Couldn’t change Login Items · \(describe(error))") }
+        refresh()
+    }
+
     // MARK: Updates
 
-    private func checkUpdate(manual: Bool) {
+    func checkUpdate(manual: Bool) {
+        if manual { updateNote = "Checking for updates…"; refresh() }
         work.async {
             do {
                 let u = try checkForUpdate(platform: "macos")
                 self.main {
-                    if let u, manual || u.build > self.settings.skippedBuild { self.update = u; self.refresh() }
-                    else if manual { self.message = "Diktant is up to date"; self.refresh() }
+                    if let u, manual || u.build > self.settings.skippedBuild { self.update = u; self.updateNote = "Diktant \(u.version) is available." }
+                    else if manual { self.updateNote = "Diktant is up to date" }
+                    self.refresh()
                 }
-            } catch { if manual { self.main { self.message = describe(error); self.refresh() } } }
+            } catch { if manual { self.main { self.updateNote = describe(error); self.refresh() } } }
         }
     }
 
     /// The core verifies the signed metadata and the archive hash; codesign then
     /// checks the new app has the same Team ID before it replaces this one.
-    private func installUpdate() {
-        guard let u = update, stage == .idle || stage == .noModel else { return }
+    func installUpdate() {
+        guard let u = update, stage == .idle, !updating else { return }
+        updating = true
         let dir = Paths.caches.appendingPathComponent("update", isDirectory: true)
         try? FileManager.default.removeItem(at: dir)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let zip = dir.appendingPathComponent("Diktant.zip")
-        message = "Downloading update…"
+        updateNote = "Downloading update…"
         refresh()
         work.async {
             do {
                 try downloadUpdate(info: u, dest: zip.path, listener: Progress { d, t in
-                    self.main { self.message = "Downloading update · \(d * 100 / max(t, 1))%"; self.refresh() }
+                    self.main { self.updateNote = "Downloading update · \(d * 100 / max(t, 1))%"; self.refresh() }
                 }, cancel: CancelToken())
                 try run("/usr/bin/ditto", ["-x", "-k", zip.path, dir.path])
                 let new = dir.appendingPathComponent("Diktant.app")
@@ -295,84 +540,93 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 try p.run()
                 self.main { NSApp.terminate(nil) }
             } catch {
-                self.main { self.message = "Update failed · \(describe(error)). This version keeps working."; self.refresh() }
+                self.main {
+                    self.updating = false
+                    self.updateNote = "Update failed · \(describe(error)). This version keeps working."
+                    self.refresh()
+                }
             }
         }
     }
 
-    // MARK: Menu
+    func skipUpdate() {
+        guard let u = update else { return }
+        settings.skippedBuild = u.build
+        settings.save()
+        update = nil
+        updateNote = ""
+        refresh()
+    }
+
+    // MARK: Menu and window
+
+    /// What Diktant is doing now, for the menu and the pill on Home.
+    var statusText: String {
+        if !flash.isEmpty { return flash }
+        switch stage {
+        case .recording: return "Recording"
+        case .processing: return retrying ? "Retrying Azure…" : "Processing…"
+        case .idle:
+            if usable { return "Ready" }
+            if download != nil { return progress.isEmpty ? "Loading speech model…" : progress }
+            if needsSetup { return "Azure setup required" }
+            if case .loading = model { return "Loading speech model…" }
+            return "Speech model unavailable"
+        }
+    }
 
     private func refresh() {
+        objectWillChange.send()
         let symbol = stage == .recording ? "mic.fill" : stage == .processing ? "ellipsis.circle" : "mic"
         status.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Diktant")
         let menu = NSMenu()
-        menu.addItem(disabled(message))
+        menu.addItem(disabled(statusText))
         menu.addItem(.separator())
+        actions.removeAll()
         switch stage {
-        case .idle: menu.addItem(item("Start dictation (\(settings.shortcut))") { $0.start() })
+        case .idle where usable:
+            menu.addItem(item(settings.shortcut == "Off" ? "Start dictation" : "Start dictation (\(settings.shortcut))") { $0.start() })
         case .recording:
             menu.addItem(item("Stop and insert") { $0.stop() })
             menu.addItem(item("Cancel") { $0.cancel() })
-        case .noModel: menu.addItem(item("Download speech model") { $0.prepare() })
-        case .loading:
-            if let d = download { menu.addItem(item("Cancel download") { _ in d.cancel() }) }
-        case .processing: break
+        case .processing: menu.addItem(item("Cancel") { $0.cancel() })
+        default: break
         }
         if !history.isEmpty {
             let h = NSMenu()
             let f = DateFormatter()
             f.timeStyle = .short
             for entry in history.prefix(10) {
-                let title = "\(f.string(from: entry.time)) · \(entry.text.prefix(60))"
-                h.addItem(item(title) { $0.copy(entry.text) })
-                if entry.original != entry.text {
-                    h.addItem(item("    Original · \(entry.original.prefix(56))") { $0.copy(entry.original) })
-                }
+                h.addItem(item("\(f.string(from: entry.time)) · \(entry.text.prefix(60))") { $0.copy(entry.text) })
             }
             let parent = NSMenuItem(title: "Copy recent", action: nil, keyEquivalent: "")
             parent.submenu = h
             menu.addItem(parent)
         }
-        if let u = update {
+        if let u = update, !updating {
             menu.addItem(.separator())
             menu.addItem(item("Update to \(u.version)") { $0.installUpdate() })
-            menu.addItem(item("Later") { me in me.settings.skippedBuild = u.build; me.settings.save(); me.update = nil; me.refresh() })
+            menu.addItem(item("Later") { $0.skipUpdate() })
         }
         menu.addItem(.separator())
         if link != nil && sync != nil {
-            menu.addItem(item("Review device request…") { $0.showSettings() })
+            menu.addItem(item("Review device request…") { $0.showWindow(.settings) })
         }
-        menu.addItem(item("Settings…") { $0.showSettings() })
-        menu.addItem(item("Check for updates") { $0.checkUpdate(manual: true) })
+        menu.addItem(item("Open Diktant") { $0.showWindow(.home) })
+        menu.addItem(item("Settings…") { $0.showWindow(.settings) })
         menu.addItem(item("Quit Diktant") { _ in NSApp.terminate(nil) })
         status.menu = menu
-        updateBar()
+        bar.look = barLook
     }
 
-    private func updateBar() {
-        let show = settings.bar && (stage == .recording || stage == .processing)
-        if !show { bar?.orderOut(nil); return }
-        if bar == nil {
-            let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 260, height: 36), styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
-            p.level = .statusBar
-            p.isOpaque = false
-            p.backgroundColor = NSColor.black.withAlphaComponent(0.78)
-            p.hasShadow = true
-            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            p.ignoresMouseEvents = true
-            barLabel.textColor = .white
-            barLabel.alignment = .center
-            barLabel.frame = NSRect(x: 8, y: 9, width: 244, height: 18)
-            p.contentView?.addSubview(barLabel)
-            p.contentView?.wantsLayer = true
-            p.contentView?.layer?.cornerRadius = 18
-            bar = p
-        }
-        if stage == .processing { barLabel.stringValue = "Transcribing…" }
-        if let screen = NSScreen.main, let p = bar {
-            let f = screen.visibleFrame
-            p.setFrameOrigin(NSPoint(x: f.midX - 130, y: f.minY + 28))
-            p.orderFrontRegardless()
+    private var barLook: FloatingBar.Look {
+        guard settings.bar else { return .hidden }
+        switch stage {
+        case .recording: return .recording
+        case .processing: return .pulse
+        case .idle:
+            if !flash.isEmpty { return .notice(flash) }
+            return !usable && download != nil ? .loading : .idle
         }
     }
 
@@ -391,232 +645,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @objc private func menuAction(_ sender: NSMenuItem) { actions[ObjectIdentifier(sender)]?(self) }
 
-    // MARK: Settings window
-
-    private func showSettings() {
-        window?.close()
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 640), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        w.title = "Diktant"
-        w.isReleasedWhenClosed = false
-        w.delegate = self
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 8
-        stack.edgeInsets = NSEdgeInsets(top: 18, left: 18, bottom: 18, right: 18)
-
-        let shortcut = NSPopUpButton()
-        shortcut.addItems(withTitles: HotKeys.options.map { $0.0 } + ["Off"])
-        shortcut.selectItem(withTitle: settings.shortcut)
-        shortcut.target = self
-        shortcut.action = #selector(shortcutChanged(_:))
-        stack.addArrangedSubview(row("Shortcut", shortcut))
-
-        let speech = NSPopUpButton()
-        speech.addItems(withTitles: ["Azure MAI 2.5 Clean (cloud)", "GigaAM v4 (on device)"])
-        speech.selectItem(at: settings.useAzure == false ? 1 : 0)
-        speech.target = self
-        speech.action = #selector(speechChanged(_:))
-        stack.addArrangedSubview(row("Recognition", speech))
-        let help = NSTextField(wrappingLabelWithString: "Azure sends audio to Microsoft after Stop for multilingual recognition. Charges may apply. Without a key or connection, Diktant uses GigaAM on this Mac.")
-        help.widthAnchor.constraint(equalToConstant: 452).isActive = true
-        stack.addArrangedSubview(help)
-        let resource = NSTextField(string: settings.azureResource ?? "")
-        resource.placeholderString = "Resource name or Foundry project URL"
-        resource.widthAnchor.constraint(equalToConstant: 330).isActive = true
-        stack.addArrangedSubview(row("Azure resource", resource))
-        let azureKey = NSSecureTextField()
-        azureKey.placeholderString = Keychain.read("azure") == nil ? "Azure API key" : "Saved in Keychain"
-        azureKey.widthAnchor.constraint(equalToConstant: 176).isActive = true
-        let save = button("Save") { me in
-            let name = azureResourceName(value: resource.stringValue)
-            let value = azureKey.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty, !value.isEmpty, value.utf8.allSatisfy({ (33...126).contains($0) }),
-                  Keychain.write("azure", value) else {
-                let alert = NSAlert()
-                alert.messageText = "Couldn’t save Azure credentials"
-                alert.informativeText = "Check your resource name, API key and Keychain access."
-                alert.runModal()
-                return
-            }
-            me.settings.azureResource = name
-            me.settings.save()
-            me.syncNow()
-            resource.stringValue = name
-            azureKey.stringValue = ""
-            azureKey.placeholderString = "Saved in Keychain"
+    func showWindow(_ page: Tab) {
+        tab = page
+        if window == nil {
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 680),
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            w.title = "Diktant"
+            w.titleVisibility = .hidden
+            w.titlebarAppearsTransparent = true
+            w.isReleasedWhenClosed = false
+            // The palette is light, as on Windows.
+            w.appearance = NSAppearance(named: .aqua)
+            w.contentMinSize = NSSize(width: 820, height: 560)
+            w.contentView = NSHostingView(rootView: MainView(app: self))
+            w.center()
+            w.setFrameAutosaveName("Diktant")
+            window = w
         }
-        let remove = button("Remove") { me in
-            guard Keychain.delete("azure") else {
-                me.syncNote = "Couldn’t remove the Azure key from Keychain."
-                me.refreshSync()
-                return
-            }
-            resource.stringValue = ""
-            azureKey.stringValue = ""
-            azureKey.placeholderString = "Azure API key"
-            me.settings.azureResource = nil
-            speech.selectItem(at: 1)
-            me.speechChanged(speech)
-        }
-        stack.addArrangedSubview(row("Azure key", NSStackView(views: [azureKey, save, remove])))
-
-        let editor = NSPopUpButton()
-        editor.addItems(withTitles: ["Raw transcript", "Local Ollama", "Groq"])
-        editor.selectItem(at: ["raw", "ollama", "groq"].firstIndex(of: settings.editor) ?? 0)
-        editor.target = self
-        editor.action = #selector(editorChanged(_:))
-        stack.addArrangedSubview(row("Editing", editor))
-
-        let key = NSSecureTextField()
-        key.placeholderString = Keychain.groq()?.saved == true ? "Saved in Keychain" : "Groq API key"
-        groqField = key
-        key.target = self
-        key.action = #selector(keyEntered(_:))
-        key.widthAnchor.constraint(equalToConstant: 260).isActive = true
-        stack.addArrangedSubview(row("Groq key", key))
-
-        let barCheck = check("Show floating bar while dictating", settings.bar, #selector(barChanged(_:)))
-        let updatesCheck = check("Check for updates automatically", settings.checkUpdates, #selector(updatesChanged(_:)))
-        stack.addArrangedSubview(barCheck)
-        stack.addArrangedSubview(updatesCheck)
-
-        let dict = NSTextField()
-        dict.placeholderString = "heard = written, one per line"
-        dict.stringValue = settings.dictionary.sorted { $0.key < $1.key }.map { "\($0.key) = \($0.value)" }.joined(separator: "\n")
-        dict.usesSingleLineMode = false
-        dict.target = self
-        dict.action = #selector(dictionaryChanged(_:))
-        dict.widthAnchor.constraint(equalToConstant: 300).isActive = true
-        dict.heightAnchor.constraint(equalToConstant: 70).isActive = true
-        stack.addArrangedSubview(row("Dictionary", dict))
-
-        let explanation = NSTextField(wrappingLabelWithString: "Google Drive automatically syncs your saved Groq and Azure keys, Azure resource, dictionary and preferences with end-to-end encryption. History stays on this Mac.")
-        explanation.widthAnchor.constraint(equalToConstant: 452).isActive = true
-        stack.addArrangedSubview(explanation)
-        let syncLabel = NSTextField(wrappingLabelWithString: "")
-        syncLabel.widthAnchor.constraint(equalToConstant: 452).isActive = true
-        syncLabel.maximumNumberOfLines = 4
-        syncStatus = syncLabel
-        stack.addArrangedSubview(syncLabel)
-        let primary = button("Sign in with Google") { $0.syncAction() }
-        let exit = button("Sign out") { $0.syncLeave() }
-        syncPrimary = primary
-        syncExit = exit
-        stack.addArrangedSubview(NSStackView(views: [primary, exit]))
-        refreshPortable = { old, new in
-            speech.selectItem(at: new.useAzure ? 0 : 1)
-            editor.selectItem(at: ["raw", "ollama", "groq"].firstIndex(of: new.editor) ?? 0)
-            barCheck.state = new.bar ? .on : .off
-            updatesCheck.state = new.checkUpdates ? .on : .off
-            if resource.stringValue == (old.azure?.resource ?? "") && azureKey.stringValue.isEmpty {
-                resource.stringValue = new.azure?.resource ?? ""
-            }
-            azureKey.placeholderString = new.azure == nil ? "Azure API key" : "Saved in Keychain"
-            func entries(_ data: SyncData) -> String {
-                data.dictionary.sorted { $0.key < $1.key }.map { "\($0.key) = \($0.value)" }.joined(separator: "\n")
-            }
-            if dict.stringValue == entries(old) { dict.stringValue = entries(new) }
-        }
-        refreshSync()
-        stack.addArrangedSubview(NSTextField(labelWithString: "Version \(coreVersion().version)"))
-
-        w.contentView = stack
-        w.center()
-        window = w
         NSApp.activate(ignoringOtherApps: true)
-        w.makeKeyAndOrderFront(nil)
+        window?.makeKeyAndOrderFront(nil)
     }
 
-    func windowWillClose(_ notification: Notification) {
-        buttons.removeAll()
-        refreshPortable = nil
-        window = nil
-    }
-
-    private func row(_ label: String, _ view: NSView) -> NSView {
-        let r = NSStackView(views: [NSTextField(labelWithString: label), view])
-        r.views[0].widthAnchor.constraint(equalToConstant: 106).isActive = true
-        return r
-    }
-
-    private func check(_ title: String, _ on: Bool, _ action: Selector) -> NSButton {
-        let b = NSButton(checkboxWithTitle: title, target: self, action: action)
-        b.state = on ? .on : .off
-        return b
-    }
-
-    private var buttons: [ObjectIdentifier: (AppDelegate) -> Void] = [:]
-    private func button(_ title: String, _ action: @escaping (AppDelegate) -> Void) -> NSButton {
-        let b = NSButton(title: title, target: self, action: #selector(buttonAction(_:)))
-        buttons[ObjectIdentifier(b)] = action
-        return b
-    }
-    @objc private func buttonAction(_ sender: NSButton) { buttons[ObjectIdentifier(sender)]?(self) }
-
-    @objc private func shortcutChanged(_ sender: NSPopUpButton) {
-        let label = sender.titleOfSelectedItem ?? "Off"
-        if keys.choose(label) { settings.shortcut = label; settings.save(); message = label == "Off" ? "Shortcut off" : "Ready · \(label) to dictate" }
-        else { message = "\(label) is in use by another app"; _ = keys.choose(settings.shortcut); sender.selectItem(withTitle: settings.shortcut) }
-        refresh()
-    }
-    @objc private func speechChanged(_ sender: NSPopUpButton) {
-        settings.useAzure = sender.indexOfSelectedItem == 0
-        settings.save()
-        syncNow()
-    }
-    @objc private func editorChanged(_ sender: NSPopUpButton) {
-        settings.editor = ["raw", "ollama", "groq"][max(0, sender.indexOfSelectedItem)]
-        settings.save()
-        syncNow()
-    }
-    @objc private func keyEntered(_ sender: NSSecureTextField) {
-        let k = sender.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard k.isEmpty ? Keychain.delete("groq") : Keychain.write("groq", k) else {
-            syncNote = "Couldn’t update the Groq key in Keychain."
-            refreshSync()
-            return
-        }
-        sender.stringValue = ""
-        sender.placeholderString = k.isEmpty ? "Groq API key" : "Saved in Keychain"
-        syncNow()
-    }
-    @objc private func barChanged(_ sender: NSButton) { settings.bar = sender.state == .on; settings.save(); syncNow() }
-    @objc private func updatesChanged(_ sender: NSButton) { settings.checkUpdates = sender.state == .on; settings.save(); syncNow() }
-    @objc private func dictionaryChanged(_ sender: NSTextField) {
-        var d: [String: String] = [:]
-        for line in sender.stringValue.split(separator: "\n") {
-            let parts = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-            if parts.count == 2, !parts[0].isEmpty { d[parts[0]] = parts[1] }
-        }
-        settings.dictionary = d
-        settings.save()
-        syncNow()
-    }
+    // Permissions may have changed in System Settings meanwhile.
+    func applicationDidBecomeActive(_ notification: Notification) { refresh() }
 
     // MARK: Sync
 
-    private func refreshSync() {
-        let email = account?.email() ?? sync.flatMap { try? googleEmail(state: $0) }
-        let needsConsent = sync.map { !googleAutomatic(state: $0) } ?? false
-        let hint = needsConsent ? "Select Start sync to include your saved keys, dictionary and preferences." : ""
-        let text = [email ?? "Signed out", syncNote.isEmpty ? hint : syncNote].filter { !$0.isEmpty }.joined(separator: "\n")
-        syncStatus?.stringValue = text
-        syncStatus?.toolTip = text
-        syncPrimary?.isHidden = prompt?.poll == true && sync != nil
-        if let prompt { syncPrimary?.title = prompt.button.isEmpty ? "No device?" : prompt.button }
-        else if conflict != nil { syncPrimary?.title = "Review changes…" }
-        else if reconnect { syncPrimary?.title = "Reconnect" }
-        else if sync != nil { syncPrimary?.title = needsConsent ? "Start sync" : "Sync now" }
-        else { syncPrimary?.title = account == nil ? "Sign in with Google" : "Try again" }
-        syncPrimary?.isEnabled = !syncing && login == nil
-        syncExit?.title = sync == nil || login != nil ? "Cancel" : link == nil ? "Sign out" : "Decline"
-        syncExit?.isHidden = login == nil && account == nil && sync == nil
-        syncExit?.isEnabled = !syncing
-        groqField?.placeholderString = Keychain.read("groq") == nil ? "Groq API key" : "Saved in Keychain"
+    struct SyncState {
+        let text: String
+        let primary: String?
+        let primaryEnabled: Bool
+        let exit: String?
+        let exitEnabled: Bool
     }
 
-    private func syncAction() {
+    var syncState: SyncState {
+        let email = account?.email() ?? sync.flatMap { try? googleEmail(state: $0) }
+        let consent = sync.map { !googleAutomatic(state: $0) } ?? false
+        let hint = consent ? "Sync paused. Start to include this Mac’s keys, dictionary and preferences."
+            : sync == nil && account == nil ? "Keys, dictionary and settings encrypted end to end" : ""
+        let primary: String?
+        if let prompt { primary = prompt.poll && sync != nil ? nil : prompt.button.isEmpty ? "No device?" : prompt.button }
+        else if conflict != nil { primary = "Review changes…" }
+        else if reconnect { primary = "Reconnect" }
+        else if sync != nil { primary = consent ? "Start sync" : "Sync now" }
+        else { primary = account == nil ? "Sign in with Google" : "Try again" }
+        let exit = login == nil && account == nil && sync == nil ? nil
+            : sync == nil || login != nil ? "Cancel" : link == nil ? "Sign out" : "Decline"
+        return SyncState(text: [email ?? "", syncNote.isEmpty ? hint : syncNote].filter { !$0.isEmpty }.joined(separator: "\n"),
+                         primary: primary, primaryEnabled: !syncing && login == nil, exit: exit, exitEnabled: !syncing)
+    }
+
+    func syncAction() {
         guard !syncing else { return }
         if let prompt {
             if prompt.poll { recover(prompt) } else { advanceLink(confirm: true) }
@@ -632,7 +712,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             login = flow
             syncNote = "Finish signing in with Google in your browser."
-            refreshSync()
+            refresh()
             DispatchQueue.global(qos: .userInitiated).async {
                 let result = Result { try flow.finish() }
                 self.main {
@@ -641,10 +721,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                         self.account = try result.get()
                         self.connectGoogle()
                     } catch { self.syncNote = describe(error) }
-                    self.refreshSync()
+                    self.refresh()
                 }
             }
-        } catch { syncNote = describe(error); refreshSync() }
+        } catch { syncNote = describe(error); refresh() }
     }
 
     private func connectGoogle() {
@@ -657,7 +737,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 sync = state
                 reconnect = false
                 syncNow(automatic: false)
-            } catch { syncNote = describe(error); refreshSync() }
+            } catch { syncNote = describe(error); refresh() }
             return
         }
         if account.existing() {
@@ -671,7 +751,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             sync = state
             self.account = nil
             syncNow()
-        } catch { syncNote = describe(error); refreshSync() }
+        } catch { syncNote = describe(error); refresh() }
     }
 
     private func clearLink() {
@@ -698,14 +778,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func linkWork(_ operation: @escaping () throws -> GoogleLink) {
         syncing = true
-        refreshSync()
+        refresh()
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { try operation() }
             self.main {
                 self.syncing = false
                 do { self.showLink(try result.get()) }
                 catch { self.clearLink(); self.syncNote = describe(error) }
-                self.refreshSync()
+                self.refresh()
             }
         }
     }
@@ -715,7 +795,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if link.expired() {
             clearLink()
             syncNote = "Device request expired."
-            refreshSync()
+            refresh()
             return
         }
         guard confirm != prompt.poll else { return }
@@ -724,7 +804,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 let local = try settings.syncData()
                 clearLink()
                 performSync(local) { try link.finish(local: local) }
-            } catch { syncNote = describe(error); refreshSync() }
+            } catch { syncNote = describe(error); refresh() }
         } else {
             linkWork { try link.advance(confirm: confirm); return link }
         }
@@ -759,23 +839,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let local = try settings.syncData()
             cancelLink()
             performSync(local) { try account.recover(passphrase: text, local: local) }
-        } catch { syncNote = describe(error); refreshSync() }
+        } catch { syncNote = describe(error); refresh() }
     }
 
-    private func syncNow(automatic: Bool = true) {
+    func syncNow(automatic: Bool = true) {
         guard !syncing, !reconnect, login == nil, link == nil || prompt?.review == true,
               conflict == nil, let state = sync, !automatic || googleAutomatic(state: state) else { return }
         do {
             let local = try settings.syncData()
             performSync(local) { try googleSync(state: state, local: local) }
-        } catch { syncNote = describe(error); refreshSync() }
+        } catch { syncNote = describe(error); refresh() }
     }
 
     private func performSync(_ input: SyncData, _ operation: @escaping () throws -> GoogleUpdate) {
         guard !syncing else { return }
         syncing = true
         syncNote = "Syncing with Google Drive…"
-        refreshSync()
+        refresh()
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { try operation() }
             self.main {
@@ -794,7 +874,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     self.reconnect = self.sync != nil
                     self.syncNote = self.reconnect ? "Reconnect to Google to resume sync on this Mac." : "Google access expired. Cancel and sign in again."
                 } catch { self.syncNote = describe(error) }
-                self.refreshSync()
+                self.refresh()
             }
         }
     }
@@ -813,7 +893,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         do {
             try applySync(input, update, answer == .alertFirstButtonReturn ? update.data : alternative)
         } catch { syncNote = describe(error) }
-        refreshSync()
+        refresh()
     }
 
     private func applySync(_ before: SyncData, _ update: GoogleUpdate, _ data: SyncData) throws {
@@ -828,7 +908,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         sync = update.state
         account = nil
         if data != before {
-            refreshPortable?(before, data)
+            loadKeys()
             refresh()
         }
         syncNote = "Settings synced. Changes sync automatically."
@@ -839,14 +919,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if update.alternative != nil { syncNow() }
     }
 
-    private func syncLeave() {
+    func syncLeave() {
         if let login { login.cancel(); return }
         guard !syncing else { return }
         if link != nil {
             cancelLink()
             if sync != nil {
                 syncNote = "Device request declined."
-                refreshSync()
+                refresh()
                 return
             }
         }
@@ -860,7 +940,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         guard sync == nil || Keychain.delete("google-sync") else {
             syncNote = "Couldn’t remove the Google session from Keychain."
-            refreshSync()
+            refresh()
             return
         }
         sync = nil
@@ -868,7 +948,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         account = nil
         conflict = nil
         syncNote = "Local settings and the encrypted Drive copy are kept."
-        refreshSync()
+        refresh()
     }
 
     private func main(_ block: @escaping () -> Void) { DispatchQueue.main.async(execute: block) }

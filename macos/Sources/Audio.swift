@@ -1,8 +1,48 @@
 import AVFoundation
+import CoreAudio
+
+/// An input device. The identifier stays the same after the device is reconnected.
+struct AudioInput: Hashable {
+    let uid: String
+    let name: String
+    let id: AudioDeviceID
+
+    static func all() -> [AudioInput] {
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var address = property(kAudioHardwarePropertyDevices)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var ids = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &ids) == noErr else { return [] }
+        return ids.compactMap { id in
+            var streams = property(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput)
+            var bytes: UInt32 = 0
+            guard AudioObjectGetPropertyDataSize(id, &streams, 0, nil, &bytes) == noErr, bytes > 0,
+                  let uid = text(id, kAudioDevicePropertyDeviceUID), let name = text(id, kAudioObjectPropertyName),
+                  // AVAudioEngine creates this private device for itself.
+                  !uid.hasPrefix("CADefaultDeviceAggregate") else { return nil }
+            return AudioInput(uid: uid, name: name, id: id)
+        }
+    }
+
+    private static func property(_ selector: AudioObjectPropertySelector,
+                                 _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+    }
+
+    private static func text(_ id: AudioDeviceID, _ selector: AudioObjectPropertySelector) -> String? {
+        var address = property(selector)
+        var value: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        let status = withUnsafeMutablePointer(to: &value) { AudioObjectGetPropertyData(id, &address, 0, nil, &size, $0) }
+        guard status == noErr, let value else { return nil }
+        return value.takeRetainedValue() as String
+    }
+}
 
 /// Microphone capture converted to 16 kHz mono PCM16 in 20 ms frames.
 final class Microphone {
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine()
     private var converter: AVAudioConverter?
     private let queue = DispatchQueue(label: "diktant.audio")
     private var pending: [Int16] = []
@@ -16,11 +56,23 @@ final class Microphone {
         }
     }
 
-    /// frames receives 320-sample chunks on a private queue.
-    func start(_ frames: @escaping ([Int16]) -> Void) throws {
+    /// frames receives 320-sample chunks on a private queue. An unplugged device falls back to the system default.
+    func start(device: String?, _ frames: @escaping ([Int16]) -> Void) throws {
+        // A new engine follows the current devices.
+        engine = AVAudioEngine()
         let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, let conv = AVAudioConverter(from: format, to: target) else {
+        if let device, let found = AudioInput.all().first(where: { $0.uid == device }), let unit = input.audioUnit {
+            var id = found.id
+            AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                                 &id, UInt32(MemoryLayout<AudioDeviceID>.size))
+        }
+        // After switching devices only the hardware side reports the new sample rate.
+        let rate = input.inputFormat(forBus: 0).sampleRate
+        let node = input.outputFormat(forBus: 0)
+        guard rate > 0, node.channelCount > 0,
+              let format = AVAudioFormat(commonFormat: node.commonFormat, sampleRate: rate,
+                                         channels: node.channelCount, interleaved: node.isInterleaved),
+              let conv = AVAudioConverter(from: format, to: target) else {
             throw NSError(domain: "Diktant", code: 1, userInfo: [NSLocalizedDescriptionKey: "Microphone unavailable"])
         }
         converter = conv

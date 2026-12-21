@@ -22,6 +22,11 @@ internal class SettingsPage(private val a: Activity) {
     var floating: () -> Unit = {}
     var floatingStatus = ""
     var updates: () -> Unit = {}
+    /** Downloads the offline speech model. [missing] is its remaining size. */
+    var speech: () -> Unit = {}
+    var missing = 0L
+    /** Downloads the cleanup model, then turns it on. */
+    var local: () -> Unit = {}
     var updateStatus = ""
 
     init {
@@ -84,14 +89,24 @@ internal class SettingsPage(private val a: Activity) {
             if (settings.azure) {
                 item("Azure resource and key", settings.azureResource.ifEmpty { "Not set up. Diktant uses GigaAM." }, ::azure)
             }
+            if (missing > 0) item("Offline model", if (settings.configured) "Optional. Download ${mb(missing)} to dictate when Azure is unavailable."
+                else "Download ${mb(missing)} to use GigaAM.", speech)
         }
         section("Text cleanup") {
-            choice("Off", "Insert the transcript without AI editing.", !settings.cleanup) { save { editor = "raw" } }
-            choice("Groq", "Groq receives the transcript text. Fees may apply.", settings.cleanup) {
+            choice("Off", "Insert the transcript without AI editing.", settings.editor !in listOf("groq", "ollama")) { save { editor = "raw" } }
+            if (Engine.local) choice("On this phone", "Private and free. Takes a second or two longer.", settings.editor == "ollama") {
+                if (settings.local.isFile) save { editor = "ollama" } else { refresh(); local() }
+            }
+            if (Engine.local && settings.editor == "ollama" && !settings.local.isFile)
+                item("Cleanup model", "Not downloaded, so text isn’t edited. Tap to download ${mb(Downloads.MURMUR_BYTES)}.", local)
+            choice("Groq", "Groq receives the transcript text. Fees may apply.", settings.editor == "groq") {
                 if (settings.groqKey == null) groq(true) else save { editor = "groq" }
             }
-            if (settings.cleanup) item("Groq API key", if (settings.groqKey == null) "Needed to edit text" else "Saved on this phone") { groq(false) }
-            if (settings.editor == "ollama") note("Your computers use Ollama, which can’t run on this phone.")
+            if (settings.editor == "groq") item("Groq API key", if (settings.groqKey == null) "Needed to edit text" else "Saved on this phone") { groq(false) }
+            if (settings.editor == "ollama") {
+                if (!Engine.local) note("Your computers use Ollama. This phone can’t run a cleanup model, so text isn’t edited.")
+                else if (syncing) note("This choice is synced. Your computers use Ollama.")
+            }
         }
         if (Build.VERSION.SDK_INT >= 33) section("Dictate in other apps") { item("Floating mic", floatingStatus, floating) }
         section("Sync") {
@@ -153,7 +168,7 @@ internal class SettingsPage(private val a: Activity) {
         val saved = Recognition(a).azureResource
         val name = field("Azure resource or project URL", false).apply { setText(saved) }
         val secret = field(if (saved.isEmpty()) "Azure API key" else "Replace saved Azure key", true)
-        keyDialog("Azure", "Azure receives audio after Stop, including from the floating mic. Without a key or connection, Diktant uses GigaAM.",
+        keyDialog("Azure", "Azure receives audio after Stop, including from the floating mic. Without a key or connection, Diktant uses GigaAM if you have downloaded it.",
             listOf(name, secret), if (saved.isEmpty()) null else ({ save { removeAzure() } })) {
             val key = secret.text.toString().trim()
             val input = name.text.toString().trim()
