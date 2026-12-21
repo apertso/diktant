@@ -37,6 +37,7 @@ sed -e 's/$(EXECUTABLE_NAME)/Diktant/' -e 's/$(PRODUCT_BUNDLE_IDENTIFIER)/app.di
     -e "s/\$(CURRENT_PROJECT_VERSION)/$BUILD/" -e 's/$(MACOSX_DEPLOYMENT_TARGET)/14.0/' \
     macos/Info.plist > "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist"
+cp macos/Diktant.icns "$APP/Contents/Resources/"
 
 if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
     codesign --force --timestamp --options runtime --entitlements macos/Diktant.entitlements \

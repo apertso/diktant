@@ -4,7 +4,7 @@ import Combine
 import ServiceManagement
 import SwiftUI
 
-/// Menu bar app with the same window and capsule as Windows. The take pipeline
+/// Dock and menu bar app with the same window and capsule as Windows. The take pipeline
 /// also matches: capture → shared core segmentation → Azure or GigaAM →
 /// optional editing → dictionary → paste into the app that was in front at Start.
 final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
@@ -66,9 +66,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         keys.released = { [weak self] in self?.hotKeyUp() }
         keys.cancel = { [weak self] in self?.cancel() }
         if !keys.choose(settings.shortcut) { shortcutIssue = "\(settings.shortcut) is in use by another app. Choose another shortcut." }
-        bar.center = settings.barCenter.flatMap { $0.count == 2 ? NSPoint(x: $0[0], y: $0[1]) : nil }
-        bar.clicked = { [weak self] in self?.toggle() }
-        bar.moved = { [weak self] point in
+        bar.spot = settings.barCenter.flatMap { $0.count == 2 ? NSPoint(x: $0[0], y: $0[1]) : nil }
+        bar.edge = settings.barEdge.flatMap(Edge.init)
+        bar.clicked = { [weak self] in
+            guard let self else { return }
+            // A click on a message only closes it.
+            if self.stage == .idle, !self.flash.isEmpty { self.flash = ""; self.refresh() } else { self.toggle() }
+        }
+        bar.moved = { [weak self] edge, point in
+            self?.settings.barEdge = edge.rawValue
             self?.settings.barCenter = [point.x, point.y]
             self?.settings.save()
         }
@@ -77,9 +83,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             if self.stage != .idle { self.cancel() }
             else if let menu = self.status.menu { NSMenu.popUpContextMenu(menu, with: event, for: view) }
         }
-        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.bar.place() }
-        }
         loadKeys()
         loadModel()
         syncNow()
@@ -87,6 +90,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             guard let self, self.stage == .idle else { return }
             self.syncNow()
         }
+        // Stay in the background when macOS opens Diktant at login.
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        let login = event?.eventID == kAEOpenApplication && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+        if !login { showWindow(.home) }
         if settings.checkUpdates { checkUpdate(manual: false) }
         Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
             if self?.settings.checkUpdates == true { self?.checkUpdate(manual: false) }
@@ -94,9 +101,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         refresh()
     }
 
-    /// Opening the app again from Finder or Spotlight shows its window.
+    /// Clicking the Dock icon or opening the app again shows its window.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        showWindow(.home)
+        showWindow(window?.isVisible == true || window?.isMiniaturized == true ? tab : .home)
         return false
     }
 
@@ -109,7 +116,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         let app = NSMenu(title: "Diktant")
+        app.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        app.addItem(.separator())
         app.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        app.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        app.addItem(withTitle: "Hide Diktant", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(.separator())
         app.addItem(withTitle: "Quit Diktant", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let menu = NSMenu()
         for part in [app, edit] {
@@ -119,6 +131,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
         return menu
     }
+
+    @objc private func openSettings() { showWindow(.settings) }
 
     // MARK: Model
 
@@ -140,7 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         work.async {
             let s = modelStatus(dir: dir)
             // Reuse a verified Hugging Face cache copy if one exists; otherwise ask before downloading.
-            if !s.ready, s.missingBytes > 0, defaultModelCandidates().isEmpty {
+            if !s.ready, modelNeedsDownload(dir: dir, candidates: defaultModelCandidates()) {
                 return self.main {
                     self.model = .missing(s.missingBytes)
                     self.refresh()
@@ -389,6 +403,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     func allowAccessibility() {
         AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+    }
+
+    /// macOS shows its prompt only once, so the button also opens the list itself.
+    func openAccessibility() {
+        allowAccessibility()
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") { NSWorkspace.shared.open(url) }
     }
 
     func copy(_ text: String) {
@@ -650,7 +670,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     func showWindow(_ page: Tab) {
         tab = page
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 680),
+            let w = NSWindow(contentRect: NSRect(origin: .zero, size: MainView.size),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
             w.title = "Diktant"
             w.titleVisibility = .hidden
@@ -658,13 +678,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             w.isReleasedWhenClosed = false
             // The palette is light, as on Windows.
             w.appearance = NSAppearance(named: .aqua)
-            w.contentMinSize = NSSize(width: 820, height: 560)
-            w.contentView = NSHostingView(rootView: MainView(app: self))
+            // The page must not change the window's size, so it gets a plain container.
+            let view = NSHostingView(rootView: MainView(app: self))
+            view.sizingOptions = []
+            view.frame = NSRect(origin: .zero, size: MainView.size)
+            view.autoresizingMask = [.width, .height]
+            let container = NSView(frame: view.frame)
+            container.addSubview(view)
+            w.contentView = container
+            w.contentMinSize = MainView.minimum
             w.center()
-            w.setFrameAutosaveName("Diktant")
             window = w
         }
         NSApp.activate(ignoringOtherApps: true)
+        window?.deminiaturize(nil)
         window?.makeKeyAndOrderFront(nil)
     }
 

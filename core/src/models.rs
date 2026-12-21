@@ -66,6 +66,13 @@ pub fn status(dir: &Path) -> State {
     if missing == 0 && marker.trim() == revision() { State::Ready } else { State::Missing { bytes: missing } }
 }
 
+/// Whether prepare would have to download a file, judging by size like status.
+pub fn needs_download(dir: &Path, candidates: &[String]) -> bool {
+    required().iter().any(|(name, e)| {
+        size(&dir.join(name)) != Some(e.bytes) && !candidates.iter().any(|c| size(&Path::new(c).join(name)) == Some(e.bytes))
+    })
+}
+
 fn digest_file(path: &Path, cancel: &AtomicBool) -> Result<String, CoreError> {
     let mut f = File::open(path)?;
     let mut ctx = Context::new(&SHA256);
@@ -178,4 +185,33 @@ pub fn download(url: &str, part: &Path, e: &Entry, mut progress: impl FnMut(u64)
         return Err(fail("Downloaded file failed verification"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_complete_copies_avoid_a_download() {
+        let root = std::env::temp_dir().join(format!("diktant-models-{}", std::process::id()));
+        let (dir, cache) = (root.join("models"), root.join("cache"));
+        fs::create_dir_all(&dir).unwrap();
+        // The usual Hugging Face locations are listed even when nothing is there.
+        let candidates = vec![cache.to_string_lossy().into_owned()];
+        assert!(needs_download(&dir, &candidates));
+        fs::create_dir_all(&cache).unwrap();
+        assert!(needs_download(&dir, &candidates));
+
+        let files = required();
+        let put = |folder: &Path, name: &str, bytes: u64| File::create(folder.join(name)).unwrap().set_len(bytes).unwrap();
+        for (name, e) in &files { put(&cache, name, e.bytes); }
+        assert!(!needs_download(&dir, &candidates));
+
+        let (name, e) = &files[0];
+        put(&cache, name, e.bytes - 1);
+        assert!(needs_download(&dir, &candidates));
+        put(&dir, name, e.bytes);
+        assert!(!needs_download(&dir, &candidates));
+        fs::remove_dir_all(&root).unwrap();
+    }
 }

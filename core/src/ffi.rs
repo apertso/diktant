@@ -126,6 +126,10 @@ pub fn model_status(dir: String) -> ModelStatus {
 #[uniffi::export]
 pub fn default_model_candidates() -> Vec<String> { models::default_candidates() }
 
+/// Whether preparing the model needs a download, so the host can ask first.
+#[uniffi::export]
+pub fn model_needs_download(dir: String, candidates: Vec<String>) -> bool { models::needs_download(Path::new(&dir), &candidates) }
+
 struct Forward(Arc<dyn ProgressListener>);
 impl models::Progress for Forward {
     fn progress(&self, done: u64, total: u64, _file: &str) { self.0.on_progress(done, total) }

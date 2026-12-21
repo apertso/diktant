@@ -97,8 +97,9 @@ struct Settings: Codable {
     var azureResource: String?
     var editor = "raw"
     var bar = true
-    // Center of the bar after the user dragged it. Missing until then.
+    // Where the user dropped the bar, which picks the screen, and the edge it landed on. Missing until then.
     var barCenter: [Double]?
+    var barEdge: String?
     // Input device identifier. Missing means the system default. Belongs to this Mac, so it is never synced.
     var microphone: String?
     var microphoneName: String?
@@ -169,6 +170,12 @@ final class HotKeys {
         ("F8", UInt32(kVK_F8), 0),
         ("F9", UInt32(kVK_F9), 0),
     ]
+    /// "⌃⌥Space" as separate keys.
+    static func caps(_ label: String) -> [String] {
+        let modifiers = label.prefix { "⌃⌥⇧⌘".contains($0) }
+        return modifiers.map(String.init) + [String(label.dropFirst(modifiers.count))]
+    }
+
     private var main: EventHotKeyRef?
     private var escape: EventHotKeyRef?
     var pressed: (() -> Void)?
