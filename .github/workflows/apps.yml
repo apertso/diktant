@@ -55,7 +55,7 @@ jobs:
         env:
           DIKTANT_GOOGLE_CLIENT_ID: ${{ vars.DIKTANT_GOOGLE_CLIENT_ID }}
           DIKTANT_GOOGLE_CLIENT_SECRET: ${{ secrets.DIKTANT_GOOGLE_CLIENT_SECRET }}
-        run: cargo build --locked --release -p diktant
+        run: cargo rustc --locked --release -p diktant -- -Cllvm-args=-inline-threshold=100
       - name: Sign (Authenticode, optional)
         if: env.HAS_CERT == 'true'
         shell: pwsh

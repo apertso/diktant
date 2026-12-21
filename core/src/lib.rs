@@ -3,6 +3,7 @@ uniffi::setup_scaffolding!();
 
 pub mod asr;
 pub mod azure;
+pub mod cohere;
 pub mod editing;
 mod ffi;
 pub mod google_sync;

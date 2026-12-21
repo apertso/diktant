@@ -43,13 +43,23 @@ internal object Engine {
     val cloud = Executors.newCachedThreadPool()
     @Volatile var core: CoreEngine? = null
         private set
+    private var loadedCohere = false
     const val THREADS = 4
     const val MURMUR = "murmur-lfm3-1.7b-lfm3-r16-Q4_0.gguf"
 
     // Called only on speech. A failed initialization can be retried.
     // USB-provisioned files in filesDir are verified and test-run once.
-    fun prepare(dir: File, threads: Int = THREADS) {
-        if (core != null) return
+    fun prepare(dir: File, threads: Int = THREADS, cohere: Boolean = false) {
+        if (core != null && loadedCohere == cohere) return
+        core?.close()
+        core = null
+        loadedCohere = cohere
+        if (cohere) {
+            val state = uniffi.diktant_core.cohereStatus(dir.path)
+            if (!state.ready) throw ModelMissing(state.missingBytes.toLong())
+            core = uniffi.diktant_core.loadCohere(dir.path)
+            return
+        }
         android.system.Os.setenv("RTEN_NUM_THREADS", threads.toString(), true)
         val status = modelStatus(dir.path)
         if (!status.ready) {
@@ -75,7 +85,7 @@ internal object Engine {
 internal const val FRAME = 320
 internal const val LIMIT = 300 * 50
 /**
- * [audio] is set only when Azure failed. GigaAM may have transcribed the recording instead.
+ * [audio] is set only when Azure failed. The offline model may have transcribed the recording instead.
  * [late] is an edit that missed its deadline. It can only become a suggestion.
  */
 internal class Draft(val raw: String, val text: String, val segments: Int, val issue: String,
@@ -114,7 +124,7 @@ internal class Take(private val recognition: Recognition? = null, private val pr
         return start(Engine.core ?: return null)
     }
 
-    // Azure needs no engine. GigaAM then only covers for it when it is available.
+    // Azure needs no engine. The offline model then only covers for it when it is available.
     private fun start(engine: CoreEngine?): Dictation {
         return Dictation(engine, listener).also { d ->
             dictation = d
@@ -144,8 +154,8 @@ internal class Take(private val recognition: Recognition? = null, private val pr
         }
         val raw = t.text.trim()
         val issues = arrayListOf(when {
-            configured && azure == null -> "Check Azure key · Used GigaAM"
-            failed.isNotEmpty() -> "$failed · Used GigaAM"
+            configured && azure == null -> "Check Azure key · Used offline model"
+            failed.isNotEmpty() -> "$failed · Used offline model"
             else -> t.recognitionIssue
         })
         val missed = azure != null && issues[0].isNotEmpty()

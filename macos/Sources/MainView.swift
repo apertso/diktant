@@ -193,7 +193,7 @@ struct HomePage: View {
     @ViewBuilder private var modelButton: some View {
         let kind: Look.Kind = app.needsSetup ? .plain : .primary
         switch app.model {
-        case .missing(let bytes): Button("Download GigaAM (\(mb(bytes)))") { app.prepare() }.buttonStyle(Look(kind: kind))
+        case .missing(let bytes): Button("Download \(app.offlineName) (\(mb(bytes)))") { app.prepare() }.buttonStyle(Look(kind: kind))
         case .failed: Button("Retry") { app.prepare() }.buttonStyle(Look(kind: kind))
         default: Button {} label: { Tag("Loading…", .mic, 18) }.buttonStyle(Look(kind: kind)).disabled(true)
         }

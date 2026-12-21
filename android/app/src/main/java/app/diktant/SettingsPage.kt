@@ -19,6 +19,7 @@ internal class SettingsPage(private val a: Activity) {
     val view = a.col()
     /** The user changed a saved setting. */
     var changed: () -> Unit = {}
+    var canSwitchSpeech: () -> Boolean = { true }
     var floating: () -> Unit = {}
     var floatingStatus = ""
     var updates: () -> Unit = {}
@@ -83,14 +84,18 @@ internal class SettingsPage(private val a: Activity) {
         val settings = Recognition(a)
         val syncing = settings.session != null
         content.removeAllViews()
+        fun select(block: Recognition.() -> Unit) {
+            if (canSwitchSpeech()) save(block) else refresh()
+        }
         section("Speech recognition") {
-            choice("Azure MAI 2.5 Clean", "Microsoft receives audio. Fees may apply.", settings.azure) { save { azure = true } }
-            choice("GigaAM v4", "Runs on this phone, in Russian and English.", !settings.azure) { save { azure = false } }
+            choice("Azure MAI 2.5 Clean", "Microsoft receives audio. Fees may apply.", settings.azure) { select { azure = true } }
+            choice("GigaAM v4", "Runs on this phone, in Russian and English.", !settings.azure && !settings.cohere) { select { cohere = false; azure = false } }
+            choice("Cohere Nano", "14 languages with automatic detection. Runs on this phone.", !settings.azure && settings.cohere) { select { cohere = true; azure = false } }
             if (settings.azure) {
-                item("Azure resource and key", settings.azureResource.ifEmpty { "Not set up. Diktant uses GigaAM." }, ::azure)
+                item("Azure resource and key", settings.azureResource.ifEmpty { "Not set up. Diktant uses ${settings.offlineName}." }, ::azure)
             }
             if (missing > 0) item("Offline model", if (settings.configured) "Optional. Download ${mb(missing)} to dictate when Azure is unavailable."
-                else "Download ${mb(missing)} to use GigaAM.", speech)
+                else "Download ${mb(missing)} to use ${settings.offlineName}.", speech)
         }
         section("Text cleanup") {
             choice("Off", "Insert the transcript without AI editing.", settings.editor !in listOf("groq", "ollama")) { save { editor = "raw" } }
@@ -168,7 +173,7 @@ internal class SettingsPage(private val a: Activity) {
         val saved = Recognition(a).azureResource
         val name = field("Azure resource or project URL", false).apply { setText(saved) }
         val secret = field(if (saved.isEmpty()) "Azure API key" else "Replace saved Azure key", true)
-        keyDialog("Azure", "Azure receives audio after Stop, including from the floating mic. Without a key or connection, Diktant uses GigaAM if you have downloaded it.",
+        keyDialog("Azure", "Azure receives audio after Stop, including from the floating mic. Without a key or connection, Diktant uses your offline model if you have downloaded it.",
             listOf(name, secret), if (saved.isEmpty()) null else ({ save { removeAzure() } })) {
             val key = secret.text.toString().trim()
             val input = name.text.toString().trim()

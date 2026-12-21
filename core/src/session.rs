@@ -155,7 +155,7 @@ impl Session {
                     text, seconds, finish_ms: started.elapsed().as_millis() as u32, segments: 1, recognition_issue,
                 }),
                 Err(reason) if self.worker.is_none() => return Err(reason.into()),
-                Err(reason) => recognition_issue = format!("{reason} · Used GigaAM"),
+                Err(reason) => recognition_issue = format!("{reason} · Used offline model"),
             }
         }
         if self.jobs > 0 && self.worker.is_none() { return Err("Speech model unavailable".into()); }

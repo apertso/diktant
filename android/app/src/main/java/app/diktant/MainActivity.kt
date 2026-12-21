@@ -22,6 +22,7 @@ class MainActivity : Activity() {
     private var failure = false
     private var editId = 0
     private val recorder = Executors.newSingleThreadExecutor()
+    private var selectedCohere = false
     private var missing = 0L
     private var downloading = false
     private lateinit var updates: Updates
@@ -49,8 +50,10 @@ class MainActivity : Activity() {
                 .setNegativeButton("Cancel", null).show()
         }
         ui.dictionary.changed = { Sync.run(this) }
+        ui.settings.canSwitchSpeech = ::free
         ui.settings.changed = {
-            if (free()) idle(prompt())
+            if (free() && selectedCohere != Recognition(this).cohere) load()
+            else if (free()) idle(prompt())
             Sync.run(this)
         }
         ui.settings.speech = { if (free()) download(false) }
@@ -204,13 +207,17 @@ class MainActivity : Activity() {
     }
 
     private fun load() {
+        val cohere = Recognition(this).cohere
+        selectedCohere = cohere
+        ready = false
+        missing = 0L
         failure = false
         idle("Loading speech model…")
         if (cloud()) idle(prompt())
         Engine.speech.execute {
-            val loaded = runCatching { Engine.prepare(filesDir); Editing.clean("Hello.") }
+            val loaded = runCatching { Engine.prepare(filesDir, cohere = cohere); Editing.clean("Hello.") }
             runOnUiThread {
-                if (isDestroyed) return@runOnUiThread
+                if (isDestroyed || selectedCohere != cohere) return@runOnUiThread
                 ready = loaded.isSuccess
                 failure = !ready
                 missing = (loaded.exceptionOrNull() as? ModelMissing)?.bytes ?: 0L
@@ -225,7 +232,7 @@ class MainActivity : Activity() {
 
     private fun prompt() = when {
         ready || cloud() -> "Up to 5 minutes per recording"
-        missing > 0 -> "Download GigaAM once (${mb(missing)}) to dictate offline, or set up Azure in Settings."
+        missing > 0 -> "Download ${Recognition(this).offlineName} once (${mb(missing)}) to dictate offline, or set up Azure in Settings."
         failure -> "Speech model unavailable. Tap Retry to verify the files again."
         else -> "Loading speech model…"
     }
@@ -303,7 +310,7 @@ class MainActivity : Activity() {
             Thread {
                 val r = runCatching {
                     val report = { d: Long, t: Long -> runOnUiThread { ui.status.text = "Downloading $what · ${mb(d)} of ${mb(t)}" } }
-                    if (murmur) Downloads.murmur(filesDir, report) else Downloads.speech(filesDir, report)
+                    if (murmur) Downloads.murmur(filesDir, report) else Downloads.speech(filesDir, selectedCohere, report)
                 }
                 runOnUiThread {
                     downloading = false

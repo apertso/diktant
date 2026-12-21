@@ -38,7 +38,11 @@ android {
             signingConfig keystore ? signingConfigs.release : signingConfigs.debug
         }
     }
-    packaging { jniLibs { useLegacyPackaging = false } }
+    // Compress the bundled speech runtime in APKs. Android extracts it at install time.
+    packaging { jniLibs {
+        useLegacyPackaging = true
+        excludes += ['**/libonnxruntime4j_jni.so']
+    } }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -47,6 +51,7 @@ android {
 }
 
 dependencies {
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.32.0'
     // UniFFI's generated Kotlin bindings call the Rust core through JNA.
     implementation 'net.java.dev.jna:jna:5.17.0@aar'
     // Google account authorization for Drive sync.

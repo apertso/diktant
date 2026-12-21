@@ -9,6 +9,7 @@ description = "Shared speech, editing, models, key sync and updates for Diktant"
 crate-type = ["lib", "cdylib", "staticlib"]
 
 [dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
 base64 = "0.23.1"
 form_urlencoded = "1.2"
 ring = "0.17.14"

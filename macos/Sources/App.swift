@@ -5,7 +5,7 @@ import ServiceManagement
 import SwiftUI
 
 /// Dock and menu bar app with the same window and capsule as Windows. The take pipeline
-/// also matches: capture → shared core segmentation → Azure or GigaAM →
+/// also matches: capture → shared core segmentation → Azure or offline recognition →
 /// optional editing → dictionary → paste into the app that was in front at Start.
 final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     enum Stage { case idle, recording, processing }
@@ -138,7 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     private var modelDir: String { Paths.models.path }
 
-    /// Azure needs no model on this Mac. GigaAM then only covers for it when it is available.
+    /// Azure needs no model on this Mac. The offline model then only covers for it when it is available.
     var cloud: Bool { settings.useAzure != false && azureSaved && !(settings.azureResource ?? "").isEmpty }
     var usable: Bool { engine != nil || cloud }
     /// Azure is chosen but not set up, and there is no local model to use instead.
@@ -147,21 +147,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         return !usable && download == nil && settings.useAzure != false
     }
 
+    var offlineName: String { settings.cohere == true ? "Cohere Nano" : "GigaAM" }
+    var speechChoice: Int { settings.useAzure != false ? 0 : (settings.cohere == true ? 2 : 1) }
+
+    func chooseSpeech(_ choice: Int) {
+        guard stage == .idle, download == nil else { return }
+        let previous = settings.cohere == true
+        if choice != 0 { settings.cohere = choice == 2 }
+        let changed = previous != (settings.cohere == true)
+        if changed { engine = nil }
+        set(\.useAzure, choice == 0)
+        if changed { loadModel() }
+    }
+
     private func loadModel() {
         model = .loading
         refresh()
         let dir = modelDir
+        let cohere = settings.cohere == true
         work.async {
-            let s = modelStatus(dir: dir)
+            let s = cohere ? cohereStatus(dir: dir) : modelStatus(dir: dir)
             // Reuse a verified Hugging Face cache copy if one exists; otherwise ask before downloading.
-            if !s.ready, modelNeedsDownload(dir: dir, candidates: defaultModelCandidates()) {
+            if !s.ready, cohere || modelNeedsDownload(dir: dir, candidates: defaultModelCandidates()) {
                 return self.main {
+                    guard cohere == (self.settings.cohere == true) else { return }
                     self.model = .missing(s.missingBytes)
                     self.refresh()
                     if !self.cloud { self.showWindow(.home) }
                 }
             }
-            self.main { self.prepare() }
+            self.main { if cohere == (self.settings.cohere == true) { self.prepare() } }
         }
     }
 
@@ -172,12 +187,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         progress = ""
         refresh()
         let dir = modelDir
+        let cohere = settings.cohere == true
         work.async {
             do {
-                try prepareModels(dir: dir, candidates: defaultModelCandidates(), listener: Progress { done, total in
+                let listener = Progress { done, total in
                     self.main { self.progress = "Downloading speech model… \(done * 100 / max(total, 1))%"; self.refresh() }
-                }, cancel: token)
-                let e = try Engine(dir: dir)
+                }
+                let e: Engine
+                if cohere {
+                    try prepareCohere(dir: dir, listener: listener, cancel: token)
+                    e = try loadCohere(dir: dir)
+                } else {
+                    try prepareModels(dir: dir, candidates: defaultModelCandidates(), listener: listener, cancel: token)
+                    e = try Engine(dir: dir)
+                }
                 self.main {
                     self.engine = e
                     self.download = nil
@@ -185,7 +208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                     self.refresh()
                 }
             } catch {
-                let s = modelStatus(dir: dir)
+                let s = cohere ? cohereStatus(dir: dir) : modelStatus(dir: dir)
                 self.main {
                     self.download = nil
                     self.model = s.ready ? .failed(describe(error)) : .missing(s.missingBytes)

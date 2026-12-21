@@ -365,7 +365,6 @@ version = "0.1.0"
 dependencies = [
  "diktant-core",
  "embed-resource",
- "ort",
  "serde",
  "serde_json",
  "windows",
@@ -381,6 +380,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "form_urlencoded",
+ "ort",
  "ring",
  "rten",
  "rten-tensor",

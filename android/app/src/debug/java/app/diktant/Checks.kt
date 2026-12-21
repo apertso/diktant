@@ -83,7 +83,7 @@ class Checks : Instrumentation() {
     private fun audio(group: String) {
         val threads = args.getString("threads")?.toInt() ?: Engine.THREADS
         val cold = now()
-        Engine.speech.submit { Engine.prepare(targetContext.filesDir,threads); Editing.clean("Warm.") }.get()
+        Engine.speech.submit { Engine.prepare(targetContext.filesDir, threads, cohere = args.getString("model") == "cohere"); Editing.clean("Warm.") }.get()
         report.put("load",now()-cold)
         val ids = data.getJSONArray("audio")
         val audio = JSONObject()

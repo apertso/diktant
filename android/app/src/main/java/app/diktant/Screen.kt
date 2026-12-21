@@ -253,9 +253,9 @@ internal class Screen(private val a: Activity) {
         val settings = Recognition(a)
         val azure = settings.configured
         val groq = settings.cleanup == "groq" && settings.groqKey != null
-        privacy.text = (if (azure) "Azure" else "GigaAM") + if (groq) " + Groq" else if (azure) " · Cloud" else " · Offline"
+        privacy.text = (if (azure) "Azure" else settings.offlineName) + if (groq) " + Groq" else if (azure) " · Cloud" else " · Offline"
         emptyHelp.text = if (azure) "Speak in any supported language.\nAzure receives audio after Stop."
-            else "GigaAM runs on this phone.\nSet up Azure in Settings for more languages."
+            else "${settings.offlineName} runs on this phone.\nSet up Azure in Settings for more languages."
         rows.notifyDataSetChanged()
         if (tab == 1) dictionary.refresh()
         if (tab == 2) this.settings.refresh()

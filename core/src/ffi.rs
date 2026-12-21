@@ -37,7 +37,9 @@ pub trait TextListener: Send + Sync {
 // Speech
 
 #[derive(uniffi::Object)]
-pub struct Engine { pub(crate) asr: Arc<GigaAm> }
+pub struct Engine { asr: Backend }
+
+enum Backend { Giga(Box<GigaAm>), Cohere(Box<crate::cohere::Cohere>) }
 
 #[uniffi::export]
 impl Engine {
@@ -46,10 +48,33 @@ impl Engine {
     pub fn new(dir: String) -> Result<Arc<Self>, CoreError> {
         let asr = GigaAm::load(Path::new(&dir))?;
         asr.recognize(&[0i16; crate::asr::RATE])?;
-        Ok(Arc::new(Engine { asr: Arc::new(asr) }))
+        Ok(Arc::new(Engine { asr: Backend::Giga(Box::new(asr)) }))
     }
 
-    pub fn recognize(&self, pcm: Vec<i16>) -> Result<String, CoreError> { Ok(self.asr.recognize(&pcm)?) }
+    pub fn recognize(&self, pcm: Vec<i16>) -> Result<String, CoreError> { self.transcribe(&pcm) }
+}
+
+impl Engine {
+    fn transcribe(&self, pcm: &[i16]) -> Result<String, CoreError> {
+        match &self.asr {
+            Backend::Giga(m) => Ok(m.recognize(pcm)?),
+            Backend::Cohere(m) => m.recognize(pcm).map_err(|e| fail(e.to_string())),
+        }
+    }
+}
+
+#[uniffi::export]
+pub fn load_cohere(dir: String) -> Result<Arc<Engine>, CoreError> {
+    let library = if cfg!(target_os = "android") {
+        std::path::PathBuf::from("libonnxruntime.so")
+    } else if cfg!(target_os = "macos") {
+        std::env::current_exe()?.with_file_name("../Frameworks/libonnxruntime.dylib")
+    } else {
+        return Err(fail("Use the desktop model loader on this platform"));
+    };
+    let model = crate::cohere::Cohere::load(Path::new(&dir), &library).map_err(|e| fail(e.to_string()))?;
+    model.recognize(&[0; 16000]).map_err(|e| fail(e.to_string()))?;
+    Ok(Arc::new(Engine { asr: Backend::Cohere(Box::new(model)) }))
 }
 
 #[derive(uniffi::Record)]
@@ -70,7 +95,9 @@ impl Dictation {
     /// Without an engine the take needs Azure.
     pub fn new(engine: Option<Arc<Engine>>, listener: Option<Arc<dyn TextListener>>) -> Arc<Self> {
         let preview: Option<session::Preview> = listener.map(|l| Box::new(move |t: &str| l.on_text(t.to_string())) as session::Preview);
-        Arc::new(Dictation { inner: Mutex::new(Some(session::Session::new(engine.map(|e| e.asr.clone()), preview))) })
+        let recognize = engine.map(|e| move |pcm: &[i16]| e.transcribe(pcm).map_err(|err| err.to_string()));
+        let session = session::Session::with_recognizer(recognize, preview);
+        Arc::new(Dictation { inner: Mutex::new(Some(session)) })
     }
 
     pub fn use_azure(&self, resource: String, key: String) {
@@ -113,6 +140,18 @@ impl Dictation {
 
 #[derive(uniffi::Record)]
 pub struct ModelStatus { pub ready: bool, pub missing_bytes: u64, pub total_bytes: u64 }
+
+#[uniffi::export]
+pub fn cohere_status(dir: String) -> ModelStatus {
+    let size = crate::cohere::model().bytes;
+    let ready = Path::new(&dir).join(crate::cohere::MODEL).metadata().is_ok_and(|m| m.len() == size);
+    ModelStatus { ready, missing_bytes: if ready { 0 } else { size }, total_bytes: size }
+}
+
+#[uniffi::export]
+pub fn prepare_cohere(dir: String, listener: Arc<dyn ProgressListener>, cancel: Arc<CancelToken>) -> Result<(), CoreError> {
+    crate::cohere::prepare(Path::new(&dir), &Forward(listener), &cancel.0, 0).map_err(|e| fail(e.to_string()))
+}
 
 #[uniffi::export]
 pub fn model_status(dir: String) -> ModelStatus {

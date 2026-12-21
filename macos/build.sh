@@ -18,6 +18,15 @@ OUT=target/macos
 APP="$OUT/Diktant.app"
 rm -rf "$OUT"; mkdir -p "$OUT/gen" "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
+# Extract only the standalone ARM64 runtime from Microsoft's pinned macOS wheel.
+RUNTIME="$APP/Contents/Frameworks/libonnxruntime.dylib"
+mkdir -p "$APP/Contents/Frameworks"
+curl -fLsS --retry 3 'https://files.pythonhosted.org/packages/6f/a4/480cd367bc135dd9951c89d461cc6af6be9302cd2ce91e231f6cb0e7ee1b/onnxruntime-1.32.0-cp312-cp312-macosx_14_0_arm64.whl' -o "$OUT/gen/runtime.zip"
+echo "d52510bbbcc880c13b826f7d75cdf33ac5cf0bb864d960000fc29ce73f0cb83e  $OUT/gen/runtime.zip" | shasum -a 256 -c -
+unzip -p "$OUT/gen/runtime.zip" onnxruntime/capi/libonnxruntime.1.32.0.dylib > "$RUNTIME"
+unzip -p "$OUT/gen/runtime.zip" onnxruntime/LICENSE > "$APP/Contents/Resources/ONNXRuntime-LICENSE"
+chmod 755 "$RUNTIME"
+
 # Keep symbols for UniFFI metadata; the final executable is stripped below.
 export CARGO_PROFILE_RELEASE_STRIP=false MACOSX_DEPLOYMENT_TARGET=14.0
 cargo build --release --target $TARGET -p diktant-core
@@ -40,9 +49,11 @@ plutil -lint "$APP/Contents/Info.plist"
 cp macos/Diktant.icns "$APP/Contents/Resources/"
 
 if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
+    codesign --force --timestamp --options runtime --sign "$MACOS_SIGN_IDENTITY" "$RUNTIME"
     codesign --force --timestamp --options runtime --entitlements macos/Diktant.entitlements \
         --sign "$MACOS_SIGN_IDENTITY" "$APP"
 else
+    codesign --force --options runtime --sign - "$RUNTIME"
     codesign --force --options runtime --entitlements macos/Diktant.entitlements --sign - "$APP"
 fi
 codesign --verify --deep --strict "$APP"
