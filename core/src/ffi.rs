@@ -65,14 +65,14 @@ impl Engine {
 
 #[uniffi::export]
 pub fn load_cohere(dir: String) -> Result<Arc<Engine>, CoreError> {
-    let library = if cfg!(target_os = "android") {
-        std::path::PathBuf::from("libonnxruntime.so")
-    } else if cfg!(target_os = "macos") {
-        std::env::current_exe()?.with_file_name("../Frameworks/libonnxruntime.dylib")
-    } else {
+    if !cfg!(any(target_os = "android", target_os = "macos")) {
         return Err(fail("Use the desktop model loader on this platform"));
-    };
-    let model = crate::cohere::Cohere::load(Path::new(&dir), &library).map_err(|e| fail(e.to_string()))?;
+    }
+    #[cfg(target_os = "macos")]
+    let model = crate::cohere::Cohere::load(Path::new(&dir));
+    #[cfg(not(target_os = "macos"))]
+    let model = crate::cohere::Cohere::load(Path::new(&dir), Path::new("libonnxruntime.so"));
+    let model = model.map_err(|e| fail(e.to_string()))?;
     model.recognize(&[0; 16000]).map_err(|e| fail(e.to_string()))?;
     Ok(Arc::new(Engine { asr: Backend::Cohere(Box::new(model)) }))
 }
@@ -144,7 +144,8 @@ pub struct ModelStatus { pub ready: bool, pub missing_bytes: u64, pub total_byte
 #[uniffi::export]
 pub fn cohere_status(dir: String) -> ModelStatus {
     let size = crate::cohere::model().bytes;
-    let ready = Path::new(&dir).join(crate::cohere::MODEL).metadata().is_ok_and(|m| m.len() == size);
+    let (name, entry) = crate::cohere::installed();
+    let ready = Path::new(&dir).join(name).metadata().is_ok_and(|m| m.len() == entry.bytes);
     ModelStatus { ready, missing_bytes: if ready { 0 } else { size }, total_bytes: size }
 }
 
