@@ -6,7 +6,7 @@ pub mod azure;
 pub mod cohere;
 pub mod editing;
 mod ffi;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "android", target_os = "macos", test))]
 mod onnx;
 pub mod google_sync;
 pub mod models;

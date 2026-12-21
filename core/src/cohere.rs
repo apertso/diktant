@@ -11,12 +11,12 @@ pub fn model() -> Entry {
     )
 }
 
-/// What stays on disk. RTen on macOS needs a converted copy.
-#[cfg(not(target_os = "macos"))]
+/// What stays on disk. RTen needs a converted copy.
+#[cfg(not(any(target_os = "android", target_os = "macos")))]
 pub fn installed() -> (&'static str, Entry) {
     (MODEL, model())
 }
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "android", target_os = "macos"))]
 pub fn installed() -> (&'static str, Entry) {
     (
         "cohere-transcribe-2-nano.int8.rten.onnx",
@@ -27,36 +27,63 @@ pub fn installed() -> (&'static str, Entry) {
     )
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "android", target_os = "macos")))]
 fn install(download: &Path, target: &Path) -> Result<()> {
     Ok(fs::rename(download, target)?)
 }
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "android", target_os = "macos"))]
 fn install(download: &Path, target: &Path) -> Result<()> {
-    use std::io::Write;
+    install_rten(download, target, &installed().1)
+}
+
+#[cfg(any(target_os = "android", target_os = "macos", test))]
+fn install_rten(source: &Path, target: &Path, expected: &Entry) -> Result<()> {
+    use std::io::{BufWriter, Write};
     let part = target.with_extension("part");
-    {
-        let data = fs::read(download)?;
-        let mut out = fs::File::create(&part)?;
-        for chunk in crate::onnx::for_rten(&data)? {
-            out.write_all(&chunk)?;
+    let convert = || -> Result<()> {
+        {
+            let data = fs::read(source)?;
+            let mut out = BufWriter::new(fs::File::create(&part)?);
+            for chunk in crate::onnx::for_rten(&data)? {
+                out.write_all(&chunk)?;
+            }
+            out.flush()?;
+            out.get_ref().sync_all()?;
         }
-        out.sync_all()?;
-    }
-    if !models::verified(&part, &installed().1, &AtomicBool::new(false))? {
+        if !models::verified(&part, expected, &AtomicBool::new(false))? {
+            return Err("Cohere conversion failed verification".into());
+        }
+        Ok(fs::rename(&part, target)?)
+    };
+    if let Err(e) = convert() {
         let _ = fs::remove_file(&part);
-        return Err("Cohere conversion failed verification".into());
+        return Err(e);
     }
-    fs::rename(&part, target)?;
-    Ok(fs::remove_file(download)?)
+    Ok(fs::remove_file(source)?)
+}
+
+// Older Android installs have the original ONNX file. Upgrade it locally
+// before asking for a download. Only install() removes a verified source.
+fn ensure_local(target: &Path, cancel: &AtomicBool) -> Result<bool> {
+    if models::verified(target, &installed().1, cancel)? {
+        return Ok(true);
+    }
+    #[cfg(target_os = "android")]
+    {
+        let original = target.with_file_name(MODEL);
+        if models::verified(&original, &model(), cancel)? {
+            install(&original, target)?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub fn prepare(dir: &Path, p: &dyn Progress, cancel: &AtomicBool, base: u64) -> Result<()> {
     fs::create_dir_all(dir)?;
     let total = base + model().bytes;
-    let (name, entry) = installed();
-    let target = dir.join(name);
-    if !models::verified(&target, &entry, cancel)? {
+    let target = dir.join(installed().0);
+    if !ensure_local(&target, cancel)? {
         let tmp = dir.join("cohere.onnx.part");
         models::download(
             MODEL_URL,
@@ -120,7 +147,7 @@ impl Tokenizer {
 }
 
 fn check(weights: &Path) -> Result<()> {
-    if !models::verified(weights, &installed().1, &AtomicBool::new(false))? {
+    if !ensure_local(weights, &AtomicBool::new(false))? {
         return Err("Cohere files failed verification".into());
     }
     Ok(())
@@ -129,12 +156,12 @@ fn samples(pcm: &[i16]) -> Vec<f32> {
     pcm.iter().map(|&s| s as f32 / 32768.).collect()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "android", target_os = "macos")))]
 pub struct Cohere {
     graph: std::sync::Mutex<ort::session::Session>,
     tokenizer: Tokenizer,
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "android", target_os = "macos")))]
 impl Cohere {
     pub fn load(dir: &Path, library: &Path) -> Result<Self> {
         let weights = dir.join(installed().0);
@@ -164,23 +191,22 @@ impl Cohere {
     }
 }
 
-/// RTen, like GigaAM, so the Mac app needs no separate runtime.
-#[cfg(target_os = "macos")]
+/// RTen, like GigaAM, so Android and macOS need no separate runtime.
+#[cfg(any(target_os = "android", target_os = "macos"))]
 pub struct Cohere {
     graph: rten::Model,
     inputs: [rten::NodeId; 2],
     output: rten::NodeId,
     tokenizer: Tokenizer,
 }
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "android", target_os = "macos"))]
 impl Cohere {
     pub fn load(dir: &Path) -> Result<Self> {
         let weights = dir.join(installed().0);
         check(&weights)?;
-        let data = fs::read(weights)?;
-        let json = crate::onnx::metadata(&data, "tokenizer").ok_or("Missing Cohere tokenizer")?;
+        let graph = rten::Model::load_file(weights)?;
+        let json = graph.metadata().get("tokenizer").ok_or("Missing Cohere tokenizer")?;
         let tokenizer = Tokenizer::new(json)?;
-        let graph = rten::Model::load(data)?;
         Ok(Self {
             inputs: [graph.node_id("audio")?, graph.node_id("prompt")?],
             output: graph.node_id("token_ids")?,
@@ -203,6 +229,25 @@ impl Cohere {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn upgrade_keeps_the_original_until_conversion_is_verified() {
+        let dir = std::env::temp_dir().join(format!("diktant-cohere-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let source = dir.join(MODEL);
+        let target = dir.join("test.rten.onnx");
+        let graph = [0x3a, 0]; // ModelProto with an empty graph
+        fs::write(&source, graph).unwrap();
+        let mut entry = Entry::pinned(2, "wrong".into());
+        assert!(install_rten(&source, &target, &entry).is_err());
+        assert_eq!(fs::read(&source).unwrap(), graph);
+        assert!(!target.exists() && !target.with_extension("part").exists());
+        entry.sha256 = crate::net::hex(ring::digest::digest(&ring::digest::SHA256, &graph).as_ref());
+        install_rten(&source, &target, &entry).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), graph);
+        assert!(!source.exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn decode_spaces_and_byte_fallback() {
         let bytes = ["▁Hi", "<0xC3>", "<0xA9>"]

@@ -127,14 +127,6 @@ pub fn for_rten(model: &[u8]) -> Result<Chunks<'_>> {
     Ok(out)
 }
 
-pub fn metadata<'a>(model: &'a [u8], key: &str) -> Option<&'a str> {
-    fields(model).ok()?.iter().filter(|f| f.number == 14).find_map(|f| {
-        let entry = fields(f.value).ok()?;
-        let value = |n| entry.iter().find(|e| e.number == n).and_then(|e| std::str::from_utf8(e.value).ok());
-        if value(1) == Some(key) { value(2) } else { None }
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,7 +161,7 @@ mod tests {
         let looped = fields(parts[5].value).unwrap();
         let attribute = fields(looped.iter().find(|p| p.number == 5).unwrap().value).unwrap();
         assert_eq!(ops(attribute[1].value), ["DynamicQuantizeLinear", "MatMulInteger", "Cast", "Mul", "Mul", "Add"]);
-        assert_eq!(metadata(&made, "tokenizer"), Some("words"));
+        assert_eq!(top[1].raw, fields(&model).unwrap()[1].raw);
         assert!(for_rten(&model[..model.len() - 1]).is_err());
     }
 }

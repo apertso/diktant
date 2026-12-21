@@ -94,19 +94,49 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
+          cache-jdk: false
       - name: Toolchains
+        id: tools
         shell: pwsh
         run: |
-          rustup target add aarch64-linux-android
-          python -m pip install --disable-pip-version-check "uv==0.13.12"
+          $rustc = rustc -V
+          if ($LASTEXITCODE) { throw 'rustc unavailable' }
+          "rustc=$rustc" >> $env:GITHUB_OUTPUT
           & "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat" --install "ndk;29.0.14033849" "platforms;android-36" "build-tools;36.1.0" | Out-Null
           if ($LASTEXITCODE) { throw 'sdkmanager failed' }
-      - name: Native libraries (llama.cpp Polish and Rust core)
+      - name: Cache llama.cpp library
+        id: llama
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: android/app/src/main/jniLibs/arm64-v8a/libdiktant.so
+          key: android-llama-${{ runner.os }}-${{ hashFiles('android/native/**', 'android/native.ps1', 'android/setup.ps1') }}
+      - name: Build llama.cpp library
+        if: steps.llama.outputs.cache-hit != 'true'
         shell: pwsh
         working-directory: android
         run: |
+          python -m pip install --disable-pip-version-check "uv==0.13.12"
+          if ($LASTEXITCODE) { throw 'uv installation failed' }
           ./setup.ps1
-          ./native.ps1
+          ./native.ps1 -SkipCore
+      # The core embeds the version, model manifest and update settings. Keep its bindings with it.
+      - name: Cache Rust core and Kotlin bindings
+        id: core
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            android/app/src/main/jniLibs/arm64-v8a/libdiktant_core.so
+            android/app/src/main/java/uniffi
+          key: android-core-${{ runner.os }}-${{ steps.tools.outputs.rustc }}-${{ env.DIKTANT_UPDATE_URL }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'core/**', 'bindgen/**', 'android/core.ps1', 'version.json', 'gigaam-v4.json', 'update-key.pub') }}
+      - name: Build Rust core and Kotlin bindings
+        if: steps.core.outputs.cache-hit != 'true'
+        shell: pwsh
+        working-directory: android
+        run: |
+          rustup target add aarch64-linux-android
+          if ($LASTEXITCODE) { throw 'Rust target installation failed' }
+          ./core.ps1
       - name: Release keystore
         if: env.HAS_KEYSTORE == 'true'
         shell: pwsh
@@ -123,7 +153,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          ./gradlew.bat --no-daemon assembleRelease
+          ./gradlew.bat --no-daemon --build-cache assembleRelease
           if ($LASTEXITCODE) { throw 'gradle failed' }
           $v = (Get-Content ../version.json | ConvertFrom-Json).version
           New-Item -ItemType Directory -Force ../out | Out-Null

@@ -22,8 +22,8 @@ ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-pro
 webrtc-vad = "0.4.0"
 x25519-dalek = "3.0.0"
 
-# macOS runs Cohere on RTen.
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+# Android and macOS run Cohere on RTen.
+[target.'cfg(not(any(target_os = "android", target_os = "macos")))'.dependencies]
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
 
 [build-dependencies]

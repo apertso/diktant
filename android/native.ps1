@@ -1,4 +1,4 @@
-param([string]$Target = "diktant")
+param([string]$Target = "diktant", [switch]$SkipCore)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
@@ -16,6 +16,6 @@ try {
         & "$ndk/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-strip.exe" --strip-unneeded build/cpu/libdiktant.so -o "$lib/libdiktant.so"
         if ($LASTEXITCODE) {throw 'Native strip failed'}
         # Speech core and Kotlin bindings.
-        & "$PSScriptRoot/core.ps1"
+        if (!$SkipCore) { & "$PSScriptRoot/core.ps1" }
     }
 } finally { Pop-Location }

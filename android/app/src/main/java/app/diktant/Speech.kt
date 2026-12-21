@@ -54,13 +54,13 @@ internal object Engine {
         core?.close()
         core = null
         loadedCohere = cohere
+        android.system.Os.setenv("RTEN_NUM_THREADS", threads.toString(), true)
         if (cohere) {
             val state = uniffi.diktant_core.cohereStatus(dir.path)
             if (!state.ready) throw ModelMissing(state.missingBytes.toLong())
             core = uniffi.diktant_core.loadCohere(dir.path)
             return
         }
-        android.system.Os.setenv("RTEN_NUM_THREADS", threads.toString(), true)
         val status = modelStatus(dir.path)
         if (!status.ready) {
             if (status.missingBytes > 0UL) throw ModelMissing(status.missingBytes.toLong())

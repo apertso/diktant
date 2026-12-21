@@ -39,7 +39,11 @@ pub trait TextListener: Send + Sync {
 #[derive(uniffi::Object)]
 pub struct Engine { asr: Backend }
 
-enum Backend { Giga(Box<GigaAm>), Cohere(Box<crate::cohere::Cohere>) }
+enum Backend {
+    Giga(Box<GigaAm>),
+    #[cfg(any(target_os = "android", target_os = "macos"))]
+    Cohere(Box<crate::cohere::Cohere>),
+}
 
 #[uniffi::export]
 impl Engine {
@@ -58,6 +62,7 @@ impl Engine {
     fn transcribe(&self, pcm: &[i16]) -> Result<String, CoreError> {
         match &self.asr {
             Backend::Giga(m) => Ok(m.recognize(pcm)?),
+            #[cfg(any(target_os = "android", target_os = "macos"))]
             Backend::Cohere(m) => m.recognize(pcm).map_err(|e| fail(e.to_string())),
         }
     }
@@ -65,16 +70,17 @@ impl Engine {
 
 #[uniffi::export]
 pub fn load_cohere(dir: String) -> Result<Arc<Engine>, CoreError> {
-    if !cfg!(any(target_os = "android", target_os = "macos")) {
-        return Err(fail("Use the desktop model loader on this platform"));
+    #[cfg(any(target_os = "android", target_os = "macos"))]
+    {
+        let model = crate::cohere::Cohere::load(Path::new(&dir)).map_err(|e| fail(e.to_string()))?;
+        model.recognize(&[0; 16000]).map_err(|e| fail(e.to_string()))?;
+        Ok(Arc::new(Engine { asr: Backend::Cohere(Box::new(model)) }))
     }
-    #[cfg(target_os = "macos")]
-    let model = crate::cohere::Cohere::load(Path::new(&dir));
-    #[cfg(not(target_os = "macos"))]
-    let model = crate::cohere::Cohere::load(Path::new(&dir), Path::new("libonnxruntime.so"));
-    let model = model.map_err(|e| fail(e.to_string()))?;
-    model.recognize(&[0; 16000]).map_err(|e| fail(e.to_string()))?;
-    Ok(Arc::new(Engine { asr: Backend::Cohere(Box::new(model)) }))
+    #[cfg(not(any(target_os = "android", target_os = "macos")))]
+    {
+        let _ = dir;
+        Err(fail("Use the desktop model loader on this platform"))
+    }
 }
 
 #[derive(uniffi::Record)]
@@ -146,6 +152,9 @@ pub fn cohere_status(dir: String) -> ModelStatus {
     let size = crate::cohere::model().bytes;
     let (name, entry) = crate::cohere::installed();
     let ready = Path::new(&dir).join(name).metadata().is_ok_and(|m| m.len() == entry.bytes);
+    #[cfg(target_os = "android")]
+    let ready = ready || models::verified(&Path::new(&dir).join(crate::cohere::MODEL),
+        &crate::cohere::model(), &AtomicBool::new(false)).unwrap_or(false);
     ModelStatus { ready, missing_bytes: if ready { 0 } else { size }, total_bytes: size }
 }
 

@@ -7,7 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('./check-bundle-sizes.mjs', import.meta.url));
-const limits = { windows: 8_000_000, macos: 10_000_000, android: 17_000_000 };
+const limit = 8_000_000;
 const packageTypes = [['windows', '.exe'], ['macos', '.dmg'], ['macos', '.zip'], ['android', '.apk']];
 
 function packages(t, offset = 0) {
@@ -19,18 +19,18 @@ function packages(t, offset = 0) {
     mkdirSync(dir, { recursive: true });
     files[type] = join(dir, `package${type}`);
     writeFileSync(files[type], '');
-    truncateSync(files[type], limits[platform] + offset);
+    truncateSync(files[type], limit + offset);
   }
   const run = () => spawnSync(process.execPath, [script, root], { encoding: 'utf8' });
   return { files, run };
 }
 
 for (const offset of [-1, 0]) {
-  test(`accepts all downloads ${offset ? 'below' : 'at'} their limits`, t => {
+  test(`accepts all downloads ${offset ? 'below' : 'at'} the 8 MB limit`, t => {
     const result = packages(t, offset).run();
     assert.equal(result.status, 0, result.stderr);
     for (const [platform, type] of packageTypes) {
-      assert.ok(result.stdout.includes(`PASS ${platform} ${type} ${limits[platform] + offset} / ${limits[platform]} bytes`));
+      assert.ok(result.stdout.includes(`PASS ${platform} ${type} ${limit + offset} / ${limit} bytes`));
     }
   });
 }
@@ -38,7 +38,6 @@ for (const offset of [-1, 0]) {
 for (const [platform, type] of packageTypes) {
   test(`one excess byte on ${platform} ${type} blocks the release`, t => {
     const { files, run } = packages(t);
-    const limit = limits[platform];
     truncateSync(files[type], limit + 1);
     const result = run();
     assert.equal(result.status, 1);
@@ -61,7 +60,7 @@ test('reports every invalid package in one pass', t => {
   writeFileSync(files['.apk'] + '.extra', 'extra');
   const result = run();
   assert.equal(result.status, 1);
-  for (const platform of Object.keys(limits)) {
+  for (const platform of ['windows', 'macos', 'android']) {
     assert.ok(result.stderr.includes(`FAIL ${platform} `));
   }
 });

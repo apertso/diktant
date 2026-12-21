@@ -8,7 +8,10 @@ set(GGML_OPENMP OFF CACHE BOOL "")
 set(GGML_LLAMAFILE OFF CACHE BOOL "")
 set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod+fp16+i8mm" CACHE STRING "")
 set(LLAMA_OPENSSL OFF CACHE BOOL "")
-add_subdirectory(${DEPS}/llama.cpp-b13171 llama EXCLUDE_FROM_ALL)
+# The source archive has no .git. Keep llama and ggml from embedding Diktant's HEAD.
+set(LLAMA_BUILD_COMMIT b13171)
+set(GIT_EXE OFF)
+add_subdirectory(${DEPS}/llama.cpp-${LLAMA_BUILD_COMMIT} llama EXCLUDE_FROM_ALL)
 
 # Speech, VAD and segmentation live in the Rust core (core). This library
 # only hosts the optional local Polish model.
