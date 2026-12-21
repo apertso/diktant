@@ -40,7 +40,7 @@ Allow microphone access for recording and Accessibility access for pasting.
 
 ## Choose where speech and text go
 
-For offline dictation, select **GigaAM v4** in Settings and leave text cleanup off. The [speech model](gigaam-v4.json) needs a one-time download of about 249 MB. Desktop users can also run cleanup locally with Ollama and `gemma4:e2b`.
+For offline dictation in English and Russian, select [GigaAM v4](https://huggingface.co/ai-sage/GigaAM-v4) in Settings and leave text cleanup off. The [speech model](gigaam-v4.json) needs a one-time download of about 249 MB. Desktop users can also run cleanup locally with Ollama and `gemma4:e2b`.
 
 For more languages, enter your Azure resource name or Foundry project URL and API key in Settings. Diktant sends audio to Microsoft after you stop. Cancel before stopping to discard the take. On Windows, a failed Azure recording can be retried from Home. On Android and macOS, GigaAM provides offline fallback.
 
