@@ -75,9 +75,11 @@ final class FloatingBar {
     fileprivate func animate() {
         guard timer == nil, view.moving else { return }
         let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            self.view.step()
-            if !self.view.moving { self.timer?.invalidate(); self.timer = nil }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.view.step()
+                if !self.view.moving { self.timer?.invalidate(); self.timer = nil }
+            }
         }
         RunLoop.main.add(t, forMode: .common)
         timer = t

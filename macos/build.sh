@@ -1,6 +1,8 @@
 #!/bin/bash
 # Build, sign and package Diktant for macOS (Apple silicon).
-# Output: target/macos/Diktant-<version>-macos.zip containing "Diktant.app".
+# Output in target/macos, both containing "Diktant.app":
+#   Diktant-<version>-macos.dmg   first download, opens next to a link to Applications
+#   Diktant-<version>-macos.zip   used by in-app updates
 #
 # Optional signing (all set together):
 #   MACOS_SIGN_IDENTITY   "Developer ID Application: …" in the keychain
@@ -51,4 +53,25 @@ if [ -n "${APPLE_ID:-}" ] && [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
     xcrun stapler staple "$APP"
     rm "$ZIP"; ditto -c -k --keepParent "$APP" "$ZIP"
 fi
-ls -l "$ZIP"
+# Built last, so it contains the stapled app.
+DMG="$OUT/Diktant-$VERSION-macos.dmg"
+STAGE="$OUT/dmg"
+mkdir "$STAGE"
+ditto "$APP" "$STAGE/Diktant.app"
+ln -s /Applications "$STAGE/Applications"
+# macOS sometimes still holds the volume on the first try.
+for attempt in 1 2 3; do
+    hdiutil create -volname Diktant -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG" && break
+    [ "$attempt" -lt 3 ] || exit 1
+    sleep 5
+done
+rm -rf "$STAGE"
+if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
+    codesign --force --timestamp --sign "$MACOS_SIGN_IDENTITY" "$DMG"
+    if [ -n "${APPLE_ID:-}" ]; then
+        xcrun notarytool submit "$DMG" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
+        xcrun stapler staple "$DMG"
+    fi
+fi
+hdiutil verify "$DMG"
+ls -l "$ZIP" "$DMG"

@@ -33,7 +33,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let keys = HotKeys()
     private let mic = Microphone()
-    private let bar = FloatingBar()
+    // The delegate lives on the main thread, which the compiler can't see here.
+    private let bar = MainActor.assumeIsolated { FloatingBar() }
     private let work = DispatchQueue(label: "diktant.work")
     // Separate, so a model download never holds up a dictation.
     private let takes = DispatchQueue(label: "diktant.takes", qos: .userInitiated)
@@ -77,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             else if let menu = self.status.menu { NSMenu.popUpContextMenu(menu, with: event, for: view) }
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.bar.place()
+            MainActor.assumeIsolated { self?.bar.place() }
         }
         loadKeys()
         loadModel()
@@ -224,7 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                     let full = take.dictation.atLimit()
                     self.main {
                         guard self.take === take, self.stage == .recording else { return }
-                        self.bar.push(level)
+                        MainActor.assumeIsolated { self.bar.push(level) }
                         if full { self.stop() }
                     }
                 }
@@ -616,7 +617,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         menu.addItem(item("Settings…") { $0.showWindow(.settings) })
         menu.addItem(item("Quit Diktant") { _ in NSApp.terminate(nil) })
         status.menu = menu
-        bar.look = barLook
+        let look = barLook
+        MainActor.assumeIsolated { bar.look = look }
     }
 
     private var barLook: FloatingBar.Look {
