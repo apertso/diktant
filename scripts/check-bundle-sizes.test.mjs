@@ -14,7 +14,7 @@ function packages(t, offset = 0) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const files = {};
   for (const [platform, limit] of Object.entries(limits)) {
-    const dir = join(root, `lite-${platform}`);
+    const dir = join(root, `diktant-${platform}`);
     mkdirSync(dir);
     files[platform] = join(dir, 'package');
     writeFileSync(files[platform], '');

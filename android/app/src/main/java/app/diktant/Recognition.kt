@@ -1,22 +1,23 @@
 package app.diktant
 
-import android.app.Activity
-import android.app.AlertDialog
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import android.text.InputType
 import android.util.Base64
-import android.view.View
-import android.widget.*
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import uniffi.diktant_core.azureResourceName
+import org.json.JSONObject
+import uniffi.diktant_core.AzureCredential
+import uniffi.diktant_core.SyncData
+import uniffi.diktant_core.googlePhoneData
 
-/** Per-device recognition settings shared by the recorder and floating mic. */
+private const val SESSION = "google-sync"
+private const val GROQ = "groq-key"
+
+/** Speech, cleanup and dictionary settings shared by the recorder and floating mic. */
 internal class Recognition(context: Context) {
     private val prefs = context.getSharedPreferences("speech", Context.MODE_PRIVATE)
     private val alias = "Diktant.Azure"
@@ -43,82 +44,99 @@ internal class Recognition(context: Context) {
         return Base64.encodeToString(cipher.iv + cipher.doFinal(key.toByteArray()), Base64.NO_WRAP)
     }
 
-    fun credentials(): Pair<String, String>? {
-        if (!configured) return null
-        return runCatching {
-            val name = resource
-            val data = Base64.decode(prefs.getString("key", ""), Base64.NO_WRAP)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, wrappingKey(), GCMParameterSpec(128, data, 0, 12))
-            cipher.updateAAD(name.toByteArray())
-            name to cipher.doFinal(data, 12, data.size - 12).decodeToString()
-        }.getOrNull()
+    private fun decrypt(name: String, value: String): String? = runCatching {
+        val data = Base64.decode(value, Base64.NO_WRAP)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, wrappingKey(), GCMParameterSpec(128, data, 0, 12))
+        cipher.updateAAD(name.toByteArray())
+        cipher.doFinal(data, 12, data.size - 12).decodeToString()
+    }.getOrNull()
+
+    private fun saved(): Pair<String, String>? {
+        val name = resource
+        return prefs.getString("key", null)?.let { decrypt(name, it) }?.let { name to it }
     }
 
-    fun show(activity: Activity, changed: () -> Unit) {
-        val engines = Spinner(activity).apply {
-            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item,
-                listOf("Azure MAI 2.5 Clean (cloud)", "GigaAM v4 (on device)"))
-            setSelection(if (enabled) 0 else 1)
+    fun credentials() = if (configured) saved() else null
+
+    /** Whole-word replacements applied after editing. */
+    var dictionary: Map<String, String>
+        get() {
+            val json = JSONObject(prefs.getString("dictionary", null) ?: return emptyMap())
+            return json.keys().asSequence().associateWith(json::getString)
         }
-        val name = EditText(activity).apply {
-            hint = "Azure resource or project URL"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            setSingleLine()
-            setText(resource)
-        }
-        val secret = EditText(activity).apply {
-            hint = if (prefs.contains("key")) "Replace saved Azure key" else "Azure API key"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setSingleLine()
-            isSaveEnabled = false
-            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-        }
-        val form = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            val margin = (20 * resources.displayMetrics.density).toInt()
-            setPadding(margin, margin / 2, margin, 0)
-            addView(engines)
-            addView(TextView(activity).apply {
-                text = "Azure sends audio to Microsoft after Stop, including from the floating mic. Charges may apply. Without a key or connection, Diktant uses GigaAM on this phone."
-            })
-            addView(name)
-            addView(secret)
-        }
-        val dialog = AlertDialog.Builder(activity).setTitle("Speech recognition")
-            .setView(ScrollView(activity).apply { addView(form) })
-            .setPositiveButton("Save", null).setNegativeButton("Cancel", null)
-            .apply {
-                if (prefs.contains("key")) setNeutralButton("Remove key") { _, _ ->
-                    prefs.edit().remove("key").remove("resource").putBoolean("azure", false).apply()
-                    changed()
-                }
-            }.show()
-        dialog.setOnDismissListener { secret.text.clear() }
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val key = secret.text.toString().trim()
-            val input = name.text.toString().trim()
-            val edit = prefs.edit().putBoolean("azure", engines.selectedItemPosition == 0)
-            if (key.isNotEmpty() || input != resource) {
-                val label = azureResourceName(input)
-                if (label.isBlank()) {
-                    name.error = "Enter an Azure resource name or Foundry project URL"
-                    return@setOnClickListener
-                }
-                if (key.isEmpty() || key.any { it.code !in 33..126 }) {
-                    secret.error = "Enter the API key for this resource"
-                    return@setOnClickListener
-                }
-                val encrypted = runCatching { encrypt(label, key) }.getOrNull()
-                if (encrypted == null) {
-                    secret.error = "Couldn’t save the key on this device"
-                    return@setOnClickListener
-                }
-                edit.putString("resource", label).putString("key", encrypted)
-            }
-            edit.apply()
-            dialog.dismiss()
-            changed()
-        }
+        set(value) = prefs.edit().putString("dictionary", JSONObject(value).toString()).apply()
+
+    var azure get() = enabled
+        set(value) = prefs.edit().putBoolean("azure", value).apply()
+    val azureResource get() = if (prefs.contains("key")) resource else ""
+
+    fun saveAzure(name: String, key: String) = runCatching {
+        prefs.edit().putString("resource", name).putString("key", encrypt(name, key)).commit()
+    }.getOrDefault(false)
+
+    fun removeAzure() = prefs.edit().remove("key").remove("resource").putBoolean("azure", false).apply()
+
+    /** "raw", "groq" or "ollama". Ollama runs only on a computer, so the phone treats it as off. */
+    var editor: String
+        get() = prefs.getString("editor", "raw").orEmpty()
+        set(value) { adopt(); prefs.edit().putString("editor", value).apply() }
+    val groqKey get() = prefs.getString("groq", null)?.let { decrypt(GROQ, it) }
+    val cleanup get() = editor == "groq"
+
+    fun saveGroq(key: String): Boolean {
+        adopt()
+        return runCatching { prefs.edit().putString("groq", encrypt(GROQ, key)).commit() }.getOrDefault(false)
     }
+
+    fun removeGroq() { adopt(); prefs.edit().remove("groq").apply() }
+
+    var checkUpdates get() = prefs.getBoolean("updates", true)
+        set(value) { adopt(); prefs.edit().putBoolean("updates", value).apply() }
+
+    // The first phone sync carried these values without storing them here. Take
+    // them over before the first local edit, so none of them looks removed.
+    private fun adopt() {
+        if (prefs.contains("editor")) return
+        val edit = prefs.edit().putString("editor", "raw")
+        session?.let { state ->
+            val data = googlePhoneData(state, null, true, emptyMap())
+            edit.putString("editor", data.editor).putBoolean("updates", data.checkUpdates)
+            data.groq?.let { edit.putString("groq", encrypt(GROQ, it)) }
+        }
+        edit.commit()
+    }
+
+    /** Google sync state. It contains the sync key, so it is stored encrypted. */
+    val session get() = prefs.getString("sync", null)?.let { decrypt(SESSION, it) }
+
+    fun saveSession(state: String) = runCatching {
+        prefs.edit().putString("sync", encrypt(SESSION, state)).commit()
+    }.getOrDefault(false)
+
+    fun signOut() = prefs.edit().remove("sync").commit()
+
+    fun syncData(state: String?): SyncData {
+        val azure = saved()?.let { (name, key) -> AzureCredential(name, key) }
+        // An unreadable key must not look like a deleted key to other devices.
+        check(azure != null || !prefs.contains("key")) { "Couldn’t read the saved Azure key. Enter it again." }
+        val data = googlePhoneData(state, azure, enabled, dictionary)
+        if (!prefs.contains("editor")) return data
+        val groq = groqKey
+        check(groq != null || !prefs.contains("groq")) { "Couldn’t read the saved Groq key. Enter it again." }
+        return data.copy(groq = groq, editor = editor, checkUpdates = checkUpdates)
+    }
+
+    /** One commit, so settings and the sync state never disagree. */
+    fun applySync(data: SyncData, state: String) = runCatching {
+        val edit = prefs.edit().putBoolean("azure", data.useAzure).putString("sync", encrypt(SESSION, state))
+            .putString("dictionary", JSONObject(data.dictionary).toString())
+            .putString("editor", data.editor).putBoolean("updates", data.checkUpdates)
+        val azure = data.azure
+        if (azure == null) edit.remove("key").remove("resource")
+        else edit.putString("resource", azure.resource).putString("key", encrypt(azure.resource, azure.key))
+        val groq = data.groq
+        if (groq == null) edit.remove("groq") else edit.putString("groq", encrypt(GROQ, groq))
+        edit.commit()
+    }.getOrDefault(false)
 }

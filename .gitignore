@@ -6,5 +6,5 @@ __pycache__/
 *.py[cod]
 *.wav
 !golden/audio/*.wav
-lite/target/
+/target/
 *.db

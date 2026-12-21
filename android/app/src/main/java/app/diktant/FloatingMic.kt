@@ -2,6 +2,7 @@ package app.diktant
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -16,13 +17,16 @@ import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+private const val SIZE = 48
+private const val WIDE = SIZE * 2 + 56
+
 /** A single non-focusable window, only as large as the controls. */
 @SuppressLint("ClickableViewAccessibility")
 internal class FloatingMic(private val ctx: Context, tap: () -> Unit, discard: () -> Unit) {
     private val wm = ctx.getSystemService(WindowManager::class.java)
     private fun dp(value: Int) = ctx.dp(value)
     private val params = WindowManager.LayoutParams(
-        dp(54), dp(54), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        dp(SIZE), dp(SIZE), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
         PixelFormat.TRANSLUCENT
     ).apply {
@@ -32,8 +36,9 @@ internal class FloatingMic(private val ctx: Context, tap: () -> Unit, discard: (
     }
     private val root = FrameLayout(ctx)
     private val surface = GradientDrawable().apply {
-        cornerRadius = dp(27).toFloat()
-        setStroke(dp(1),Color.argb(120,255,255,255))
+        // The app logo's rounded square, also when expanded for recording.
+        cornerRadius = dp(15).toFloat()
+        setStroke(dp(1),Color.argb(70,255,255,255))
     }
     internal val action = ImageButton(ctx).apply {
         setBackgroundColor(Color.TRANSPARENT)
@@ -64,9 +69,9 @@ internal class FloatingMic(private val ctx: Context, tap: () -> Unit, discard: (
         root.background = surface
         // Keep the touch target attached throughout ACTION_UP and ACTION_CANCEL.
         // Removing it mid-dispatch sends another cancel into the same handler.
-        root.addView(cancel,dp(54),dp(54))
-        root.addView(timer,FrameLayout.LayoutParams(dp(56),dp(54),Gravity.CENTER))
-        root.addView(action,dp(54),dp(54))
+        root.addView(cancel,dp(SIZE),dp(SIZE))
+        root.addView(timer,FrameLayout.LayoutParams(dp(56),dp(SIZE),Gravity.CENTER))
+        root.addView(action,dp(SIZE),dp(SIZE))
         var sx = 0f
         var sy = 0f
         var x = 0
@@ -110,11 +115,11 @@ internal class FloatingMic(private val ctx: Context, tap: () -> Unit, discard: (
     }
     fun arrange() {
         // Stop stays at the tap location on both edges, independent of locale.
-        action.layoutParams = FrameLayout.LayoutParams(dp(54),dp(54),if (right) Gravity.RIGHT else Gravity.LEFT)
-        cancel.layoutParams = FrameLayout.LayoutParams(dp(54),dp(54),if (right) Gravity.LEFT else Gravity.RIGHT)
+        action.layoutParams = FrameLayout.LayoutParams(dp(SIZE),dp(SIZE),if (right) Gravity.RIGHT else Gravity.LEFT)
+        cancel.layoutParams = FrameLayout.LayoutParams(dp(SIZE),dp(SIZE),if (right) Gravity.LEFT else Gravity.RIGHT)
         cancel.visibility = if (expanded) View.VISIBLE else View.GONE
         timer.visibility = cancel.visibility
-        params.width = dp(if (expanded) 164 else 54)
+        params.width = dp(if (expanded) WIDE else SIZE)
         params.x = if (right) maxOf(0,bounds.width() - params.width - dp(12)) else dp(12)
         params.y = (maxY()*height).roundToInt()
         update()
@@ -136,7 +141,8 @@ internal class FloatingMic(private val ctx: Context, tap: () -> Unit, discard: (
         expanded = false
         root.keepScreenOn = false
         surface.setColor(0xff085e4c.toInt())
-        action.setImageResource(R.drawable.mic)
+        action.setImageResource(R.drawable.mark)
+        action.imageTintList = ColorStateList.valueOf(0xffe0ffab.toInt())
         action.contentDescription = "Start dictation"
         action.alpha = 1f
         action.isEnabled = true
@@ -148,6 +154,7 @@ internal class FloatingMic(private val ctx: Context, tap: () -> Unit, discard: (
         root.keepScreenOn = true
         surface.setColor(0xffab3229.toInt())
         action.setImageResource(R.drawable.stop)
+        action.imageTintList = ColorStateList.valueOf(Color.WHITE)
         action.contentDescription = "Stop and insert dictation"
         timer.text = "00:00"
         arrange()

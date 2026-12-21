@@ -6,7 +6,7 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
-    <application android:allowBackup="false" android:label="Diktant" android:icon="@drawable/logo"
+    <application android:allowBackup="false" android:label="Diktant" android:icon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <service android:name=".DictationService" android:label="@string/mic_label"
             android:enabled="@bool/has_accessibility_ime"

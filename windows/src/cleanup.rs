@@ -1,0 +1,230 @@
+//! One immutable paste decision per dictation. A slower response can only
+//! supply a suggestion on that same history entry.
+use super::{post, Event, Sender, Settings};
+use diktant_core::editing::{self, Edited, Editor};
+use std::sync::{mpsc, Arc, OnceLock};
+use std::time::{Duration, Instant};
+
+const REVIEW_LIMIT: Duration = Duration::from_secs(3);
+const AUTO_LIMIT: Duration = Duration::from_millis(editing::GROQ_BUDGET_MS);
+
+pub(super) struct Transcript {
+    pub text: String,
+    pub seconds: f64,
+    pub recognition: &'static str,
+    pub stopped: Instant,
+    pub recognizing: Instant,
+}
+
+struct Reply {
+    finished: Instant,
+    edit: Edited,
+}
+
+#[derive(Clone)]
+pub(super) struct Draft {
+    pub original: String,
+    pub text: String,
+    pub seconds: f64,
+    pub note: String,
+    pub recognition: &'static str,
+    pub pasted: Option<Instant>,
+    stopped: Instant,
+    recognizing: Instant,
+    editing: Instant,
+    ready: Instant,
+    editor: Editor,
+    late: bool,
+    reply: Arc<OnceLock<Reply>>,
+}
+
+impl Draft {
+    pub fn paste_notice(&self) -> String {
+        if self.late { "Draft inserted · Check Home for edits".into() }
+        else if self.note.is_empty() { String::new() }
+        else { format!("Inserted · {}", self.note) }
+    }
+
+    pub fn suggestion(&self) -> Option<&str> {
+        let result = &self.reply.get()?.edit;
+        (self.late && result.issue.is_empty() && result.changed && result.text != self.text)
+            .then_some(result.text.as_str())
+    }
+
+    pub fn timings(&self) -> serde_json::Value {
+        let ms = |at: Instant| at.duration_since(self.stopped).as_millis();
+        let reply = self.reply.get();
+        let outcome = match reply {
+            _ if self.editor == Editor::Raw => "off",
+            None => "pending",
+            Some(r) if r.edit.issue.starts_with("rewrite rejected") => "rejected",
+            Some(r) if r.edit.issue == "editor timed out" => "timeout",
+            Some(r) if !r.edit.issue.is_empty() => "error",
+            Some(r) if !r.edit.changed || (self.late && r.edit.text == self.text) => "unchanged",
+            Some(_) if self.late => "suggestion",
+            Some(_) => "edited",
+        };
+        serde_json::json!({
+            "capture_tail_ms": ms(self.recognizing),
+            "recognition_ms": self.editing.duration_since(self.recognizing).as_millis(),
+            "editor": match self.editor { Editor::Raw => "raw", Editor::Groq => "groq", Editor::Ollama => "ollama" },
+            "editor_budget_ms": (self.editor == Editor::Groq).then(|| AUTO_LIMIT.as_millis().saturating_sub(ms(self.editing))),
+            "editor_ms": reply.map(|r| r.finished.duration_since(self.editing).as_millis()),
+            "editor_outcome": outcome,
+            "editor_issue": reply.map(|r| &r.edit.issue),
+            "missed_deadline": self.late,
+            "stop_to_text_ms": ms(self.ready),
+            "stop_to_paste_ms": self.pasted.map(ms),
+        })
+    }
+}
+
+pub(super) fn finish(transcript: Transcript, settings: Settings, tx: &Sender<Event>) -> Draft {
+    finish_with(transcript, settings, tx, |source, editor, limit| {
+        let key = (editor == Editor::Groq).then(super::store::groq_key).flatten().map(|k| k.0);
+        editing::edit(source, editor, key.as_deref(), limit)
+    })
+}
+
+fn finish_with(transcript: Transcript, settings: Settings, tx: &Sender<Event>,
+               edit: impl FnOnce(&str, Editor, Option<Instant>) -> Edited + Send + 'static) -> Draft {
+    let Transcript { text: original, seconds, recognition, stopped, recognizing } = transcript;
+    let editor = Editor::parse(&settings.editor);
+    let editing = Instant::now();
+    let dictionary = settings.dictionary.into_iter().collect();
+    let fallback = editing::substitute(&original, &dictionary);
+    let source = original.clone();
+    let run = move || {
+        let limit = (editor == Editor::Groq).then(|| editing + REVIEW_LIMIT);
+        let mut result = edit(&source, editor, limit);
+        if result.changed { result.text = editing::substitute(&result.text, &dictionary); }
+        result
+    };
+    let reply = if editor == Editor::Groq {
+        cloud_reply(stopped + AUTO_LIMIT, tx, run)
+    } else {
+        let edit = run();
+        Arc::new(OnceLock::from(Reply { finished: Instant::now(), edit }))
+    };
+    let on_time = reply.get().filter(|r| editor != Editor::Groq || r.finished <= stopped + AUTO_LIMIT);
+    let (text, note) = match on_time.map(|r| &r.edit) {
+        None => (fallback, "Kept draft · edit missed deadline".into()),
+        Some(e) if !e.issue.is_empty() => (fallback, format!("Kept draft · {}", e.issue)),
+        Some(e) if e.changed => (e.text.clone(), String::new()),
+        Some(_) => (fallback, String::new()),
+    };
+    Draft {
+        original, text, seconds, recognition, note, stopped, recognizing, editing, editor,
+        ready: Instant::now(), pasted: None, late: on_time.is_none(), reply,
+    }
+}
+
+// Keep a single request running for manual review. Its completion wakes the
+// recorder until the paste cutoff, and only repaints Home after that.
+fn cloud_reply(deadline: Instant, tx: &Sender<Event>, run: impl FnOnce() -> Edited + Send + 'static)
+    -> Arc<OnceLock<Reply>> {
+    let result = Arc::new(OnceLock::new());
+    let slot = result.clone();
+    let ui = tx.clone();
+    let (wake, wait) = mpsc::channel();
+    let spawned = std::thread::Builder::new().spawn(move || {
+        let edit = run();
+        let finished = Instant::now();
+        let _ = slot.set(Reply { edit, finished });
+        if wake.send(()).is_err() || finished > deadline { post(&ui, Event::ReviewReady); }
+    });
+    if spawned.is_err() || matches!(wait.recv_timeout(deadline.saturating_duration_since(Instant::now())),
+                                   Err(mpsc::RecvTimeoutError::Disconnected)) {
+        let edit = Edited { issue: "editor unavailable".into(), ..Default::default() };
+        let _ = result.set(Reply { edit, finished: Instant::now() });
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn transcript(text: &str, elapsed: Duration) -> Transcript {
+        let stopped = Instant::now() - elapsed;
+        Transcript { text: text.into(), seconds: 20.46, recognition: "test", stopped, recognizing: stopped }
+    }
+
+    fn settings() -> Settings {
+        let mut settings = Settings { editor: "groq".into(), ..Settings::default() };
+        settings.dictionary.insert("atlas".into(), "Atlas".into());
+        settings.dictionary.insert("send".into(), "Send via post".into());
+        settings.dictionary.insert("post".into(), "mail".into());
+        settings
+    }
+
+    fn changed(text: &str) -> Edited {
+        Edited { text: text.into(), issue: String::new(), changed: true }
+    }
+
+    #[test]
+    fn timely_cleanup_keeps_original_and_applies_dictionary() {
+        let (tx, _) = mpsc::channel();
+        let input = "Open the catalog, sorry, the atlas.";
+        let draft = finish_with(transcript(input, Duration::ZERO), settings(), &tx, |s, editor, limit| {
+            assert_eq!(s, "Open the catalog, sorry, the atlas.");
+            assert_eq!(editor, Editor::Groq);
+            assert!(limit.is_some());
+            changed("Open the atlas.")
+        });
+        assert_eq!(draft.original, input);
+        assert_eq!(draft.text, "Open the Atlas.");
+        assert_eq!(draft.suggestion(), None);
+        assert_eq!(draft.timings()["editor_outcome"], "edited");
+        assert_eq!(draft.timings()["missed_deadline"], false);
+        assert!(draft.timings()["stop_to_paste_ms"].is_null());
+    }
+
+    #[test]
+    fn late_reply_stays_with_its_own_draft_and_never_changes_paste() {
+        let (tx, events) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        let input = "Send, send the atlas.";
+        let mut draft = finish_with(transcript(input, AUTO_LIMIT - Duration::from_millis(30)), settings(), &tx,
+            move |_, _, _| {
+                gate.recv_timeout(Duration::from_secs(3)).unwrap();
+                changed("Send the atlas.")
+            });
+        assert_eq!(draft.timings()["editor_outcome"], "pending");
+        assert_eq!(draft.timings()["missed_deadline"], true);
+        assert!(draft.ready >= draft.stopped + AUTO_LIMIT);
+        assert_eq!(draft.suggestion(), None);
+        draft.pasted = Some(Instant::now());
+        let paste = draft.timings()["stop_to_paste_ms"].clone();
+        let newer = finish_with(transcript("Поезд прибыл.", Duration::ZERO), settings(), &tx,
+            |s, _, _| Edited { text: s.into(), ..Default::default() });
+        release.send(()).unwrap();
+        assert!(matches!(events.recv_timeout(Duration::from_secs(2)), Ok(Event::ReviewReady)));
+        assert_eq!(draft.text, "Send via post, Send via post the Atlas.");
+        assert_eq!(draft.original, input);
+        assert_eq!(draft.suggestion(), Some("Send via post the Atlas."));
+        assert_eq!(draft.timings()["editor_outcome"], "suggestion");
+        assert_eq!(draft.timings()["stop_to_paste_ms"], paste);
+        assert_eq!(newer.text, "Поезд прибыл.");
+        assert_eq!(newer.timings()["editor_outcome"], "unchanged");
+        assert_eq!(newer.suggestion(), None);
+    }
+
+    #[test]
+    fn late_rejections_and_timeouts_are_diagnostic_only() {
+        for (issue, outcome) in [("rewrite rejected · numbers changed", "rejected"), ("editor timed out", "timeout"),
+                                 ("", "unchanged")] {
+            let (tx, events) = mpsc::channel();
+            let draft = finish_with(transcript("Нужно 5 карт.", AUTO_LIMIT), settings(), &tx, move |s, _, _| {
+                Edited { text: s.into(), issue: issue.into(), changed: false }
+            });
+            assert!(matches!(events.recv_timeout(Duration::from_secs(2)), Ok(Event::ReviewReady)));
+            assert_eq!(draft.text, draft.original);
+            assert_eq!(draft.suggestion(), None);
+            let timings = draft.timings();
+            assert_eq!(timings["editor_outcome"], outcome);
+            assert_eq!(timings["editor_budget_ms"], 0);
+            assert_eq!(timings["editor_issue"], issue);
+        }
+    }
+}

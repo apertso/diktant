@@ -1,0 +1,46 @@
+[workspace]
+resolver = "2"
+members = ["core", "windows", "server", "bindgen"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+strip = true
+
+# Size matters for the download limits; keep the inference kernels fast.
+[profile.release.package."*"]
+opt-level = "s"
+
+# The app crate stays at 3: its level also applies to the kernels in the final link.
+[profile.release.package.diktant-core]
+opt-level = "s"
+
+[profile.release.package.rten]
+opt-level = 3
+
+[profile.release.package.rten-gemm]
+opt-level = 3
+
+[profile.release.package.rten-vecmath]
+opt-level = 3
+
+[profile.release.package.rten-simd]
+opt-level = 3
+
+[profile.release.package.rten-tensor]
+opt-level = 3
+
+# Local iteration only.
+[profile.iter]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+strip = false

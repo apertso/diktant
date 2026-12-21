@@ -24,11 +24,6 @@ import android.view.inputmethod.EditorInfo
 import android.widget.Toast
 import java.util.concurrent.Executors
 
-internal object LastDictation {
-    // Recovery for editors that silently ignore commitText. No editor contents are saved.
-    var draft: Draft? = null
-}
-
 internal fun acceptsDictation(info: EditorInfo, ownPackage: String): Boolean {
     if (info.packageName.isNullOrEmpty() || info.packageName == ownPackage) return false
     val kind = info.inputType
@@ -106,7 +101,7 @@ class DictationService : AccessibilityService() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, channel)
-            .setSmallIcon(R.drawable.mic)
+            .setSmallIcon(R.drawable.mark)
             .setContentTitle("Diktant · Floating mic")
             .setContentText("Tap a text field in another app to show the mic.")
             .setContentIntent(open)
@@ -215,11 +210,13 @@ class DictationService : AccessibilityService() {
                             notice(if (current.peak == 0.0) "No microphone signal. Check mic access."
                                 else "No speech detected.")
                         } else {
-                            LastDictation.draft = draft
+                            // Also recovers text when an editor silently ignores commitText.
+                            History.add(draft)
                             if (!unlocked() || !runCatching { target.finish(draft.text) }.getOrDefault(false))
-                                notice("Field changed. Open Last dictation in Diktant.")
+                                notice("Field changed. Copy the text from Diktant.")
                             else if (draft.issue.isNotEmpty()) notice(draft.issue)
                         }
+                        Sync.run(this, stale = true)
                     }
                 }
             } catch (_: Exception) {

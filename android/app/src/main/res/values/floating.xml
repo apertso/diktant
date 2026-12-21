@@ -1,5 +1,5 @@
 <resources>
     <bool name="has_accessibility_ime">false</bool>
     <string name="mic_label">Diktant · Floating mic</string>
-    <string name="mic_description">Shows a movable microphone in text fields. Tap to record, then tap Stop to insert the draft at the cursor. Diktant uses the active input connection alongside your keyboard. It skips passwords, does not scan the screen and never sends messages. The floating mic follows your speech settings. Configured Azure recognition sends audio to Microsoft after Stop. GigaAM runs on this phone.</string>
+    <string name="mic_description">Shows a movable Diktant button in text fields. Tap to record, then tap Stop to insert the draft at the cursor. Diktant uses the active input connection alongside your keyboard. It skips passwords, does not scan the screen and never sends messages. The floating mic follows your speech settings. Configured Azure recognition sends audio to Microsoft after Stop. GigaAM runs on this phone.</string>
 </resources>

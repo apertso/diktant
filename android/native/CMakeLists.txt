@@ -10,7 +10,7 @@ set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod+fp16+i8mm" CACHE STRING "")
 set(LLAMA_OPENSSL OFF CACHE BOOL "")
 add_subdirectory(${DEPS}/llama.cpp-b13171 llama EXCLUDE_FROM_ALL)
 
-# Speech, VAD and segmentation live in the Rust core (lite/core). This library
+# Speech, VAD and segmentation live in the Rust core (core). This library
 # only hosts the optional local Polish model.
 add_library(diktant SHARED polish.cpp)
 target_link_libraries(diktant PRIVATE llama log android)

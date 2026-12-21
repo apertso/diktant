@@ -1,0 +1,39 @@
+package app.diktant
+
+/** One dictation. The raw transcript stays available next to any edited text. */
+internal class Entry(var raw: String, var text: String, var issue: String, var audio: List<ShortArray>? = null) {
+    val time = System.currentTimeMillis()
+    /** Text before Polish. */
+    var before: String? = null
+}
+
+/** Recent dictations from the recorder and the floating mic. Main thread only, never written to disk. */
+internal object History {
+    val items = ArrayList<Entry>()
+    var changed: (() -> Unit)? = null
+
+    fun add(draft: Draft): Entry {
+        // Keep audio only for the latest recording that Azure could not transcribe.
+        if (draft.audio != null) items.forEach { it.audio = null }
+        val entry = Entry(draft.raw, draft.text, draft.issue, draft.audio)
+        items.add(0, entry)
+        while (items.size > 40) items.removeAt(items.lastIndex)
+        changed?.invoke()
+        return entry
+    }
+
+    fun update(entry: Entry, block: Entry.() -> Unit) {
+        entry.block()
+        changed?.invoke()
+    }
+
+    fun remove(entry: Entry) {
+        items.remove(entry)
+        changed?.invoke()
+    }
+
+    fun clear() {
+        items.clear()
+        changed?.invoke()
+    }
+}

@@ -1,0 +1,233 @@
+name: Diktant
+
+# Builds every app from one revision, enforces download sizes, and publishes a
+# release with signed update metadata when version.json changes on main.
+on:
+  push:
+    branches: [main]
+    paths: ['core/**', 'windows/**', 'macos/**', 'bindgen/**', 'server/**', 'Cargo.*', 'version.json', 'gigaam-v4.json', 'update-key.pub', 'android/**', 'scripts/check-bundle-sizes.mjs', '.github/workflows/apps.yml', '.github/workflows/bundle-sizes.yml']
+  pull_request:
+    paths: ['core/**', 'windows/**', 'macos/**', 'bindgen/**', 'server/**', 'Cargo.*', 'version.json', 'gigaam-v4.json', 'update-key.pub', 'android/**', 'scripts/check-bundle-sizes.mjs', '.github/workflows/apps.yml', '.github/workflows/bundle-sizes.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diktant-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: never
+  # Clients look for signed metadata at the newest GitHub release.
+  DIKTANT_UPDATE_URL: https://github.com/${{ github.repository }}/releases/latest/download/latest.json
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Core and relay tests
+        run: |
+          cargo test --locked -p diktant-core --lib
+          cargo build --locked -p diktant-relay
+          cargo build --locked -p diktant-core --example sync_check
+      - name: Key sync protocol against a real relay
+        run: |
+          DIKTANT_RELAY_DB="$RUNNER_TEMP/relay.db" target/debug/diktant-relay &
+          sleep 1
+          target/debug/examples/sync_check http://127.0.0.1:8787
+          ! grep -q gsk_ "$RUNNER_TEMP"/relay.db*
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      HAS_CERT: ${{ secrets.WINDOWS_CERT_PFX != '' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Build
+        env:
+          DIKTANT_GOOGLE_CLIENT_ID: ${{ vars.DIKTANT_GOOGLE_CLIENT_ID }}
+          DIKTANT_GOOGLE_CLIENT_SECRET: ${{ secrets.DIKTANT_GOOGLE_CLIENT_SECRET }}
+        run: cargo build --locked --release -p diktant
+      - name: Sign (Authenticode, optional)
+        if: env.HAS_CERT == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $pfx = "$env:RUNNER_TEMP\cert.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
+          & $signtool.FullName sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com /f $pfx /p $env:WINDOWS_CERT_PASSWORD target\release\Diktant.exe
+          if ($LASTEXITCODE) { throw 'signing failed' }
+          Remove-Item $pfx
+      - name: Package
+        shell: pwsh
+        run: |
+          $v = (Get-Content version.json | ConvertFrom-Json).version
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item target/release/Diktant.exe "out/Diktant-$v-windows.exe"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diktant-windows
+          path: out/*
+          if-no-files-found: error
+
+  android:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_B64 != '' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Toolchains
+        shell: pwsh
+        run: |
+          rustup target add aarch64-linux-android
+          python -m pip install --disable-pip-version-check "uv==0.13.12"
+          & "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat" --install "ndk;29.0.14033849" "platforms;android-36" "build-tools;36.1.0" | Out-Null
+          if ($LASTEXITCODE) { throw 'sdkmanager failed' }
+      - name: Native libraries (llama.cpp Polish and Rust core)
+        shell: pwsh
+        working-directory: android
+        run: |
+          ./setup.ps1
+          ./native.ps1
+      - name: Release keystore
+        if: env.HAS_KEYSTORE == 'true'
+        shell: pwsh
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\release.jks", [Convert]::FromBase64String($env:ANDROID_KEYSTORE_B64))
+          "ANDROID_KEYSTORE=$env:RUNNER_TEMP\release.jks" >> $env:GITHUB_ENV
+      - name: Build APK
+        working-directory: android
+        shell: pwsh
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew.bat --no-daemon assembleRelease
+          if ($LASTEXITCODE) { throw 'gradle failed' }
+          $v = (Get-Content ../version.json | ConvertFrom-Json).version
+          New-Item -ItemType Directory -Force ../out | Out-Null
+          Copy-Item app/build/outputs/apk/release/app-release.apk "../out/Diktant-$v-android.apk"
+          if ($env:ANDROID_KEYSTORE) { Remove-Item $env:ANDROID_KEYSTORE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diktant-android
+          path: out/*
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Signing certificate (optional)
+        if: env.HAS_CERT == 'true'
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: |
+          KC="$RUNNER_TEMP/build.keychain-db"; PW=$(uuidgen)
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$PW" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$PW" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$PW" "$KC"
+          security list-keychains -d user -s "$KC" login.keychain
+          rm "$RUNNER_TEMP/cert.p12"
+          echo "MACOS_SIGN_IDENTITY=$MACOS_SIGN_IDENTITY" >> "$GITHUB_ENV"
+      - name: Build and package
+        env:
+          DIKTANT_GOOGLE_CLIENT_ID: ${{ vars.DIKTANT_GOOGLE_CLIENT_ID }}
+          DIKTANT_GOOGLE_CLIENT_SECRET: ${{ secrets.DIKTANT_GOOGLE_CLIENT_SECRET }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          rustup target add aarch64-apple-darwin
+          bash macos/build.sh
+          mkdir -p out && cp target/macos/*.zip out/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diktant-macos
+          path: out/*
+          if-no-files-found: error
+
+  sizes:
+    needs: [windows, android, macos]
+    uses: ./.github/workflows/bundle-sizes.yml
+
+  release:
+    needs: [core, sizes]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: New version?
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(jq -r .version version.json); b=$(jq -r .build version.json)
+          echo "version=$v" >> "$GITHUB_OUTPUT"; echo "build=$b" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "new=false" >> "$GITHUB_OUTPUT"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.version.outputs.new == 'true'
+        with:
+          pattern: diktant-*
+          path: ${{ runner.temp }}/bundles
+          merge-multiple: true
+      - name: Signed update metadata
+        if: steps.version.outputs.new == 'true'
+        env:
+          DIKTANT_UPDATE_SIGNING_KEY: ${{ secrets.DIKTANT_UPDATE_SIGNING_KEY }}
+          V: ${{ steps.version.outputs.version }}
+          B: ${{ steps.version.outputs.build }}
+        run: |
+          test -n "$DIKTANT_UPDATE_SIGNING_KEY" || { echo "DIKTANT_UPDATE_SIGNING_KEY secret is missing"; exit 1; }
+          D="$RUNNER_TEMP/bundles"; U="https://github.com/$GITHUB_REPOSITORY/releases/download/v$V"
+          cargo run --locked -q -p diktant-core --example release -- manifest "$D/latest.json" "$V" "$B" "Diktant $V" \
+            "windows=$U/Diktant-$V-windows.exe,$D/Diktant-$V-windows.exe" \
+            "macos=$U/Diktant-$V-macos.zip,$D/Diktant-$V-macos.zip" \
+            "android=$U/Diktant-$V-android.apk,$D/Diktant-$V-android.apk"
+          cargo run --locked -q -p diktant-core --example release -- sign "$D/latest.json"
+      - name: Publish
+        if: steps.version.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.version.outputs.version }}
+        run: |
+          cd "$RUNNER_TEMP/bundles"
+          sha256sum Diktant-* > SHA256SUMS
+          gh release create "v$V" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Diktant $V" \
+            --notes "Built from $GITHUB_SHA." Diktant-* SHA256SUMS latest.json latest.json.sig

@@ -1,7 +1,7 @@
-# Runs the installed Diktant Lite, for example: .\diktant.ps1 --history 3
-$exe = Join-Path $env:LOCALAPPDATA 'Programs\Diktant Lite\DiktantLite.exe'
+# Runs the installed Diktant, for example: .\diktant.ps1 --history 3
+$exe = Join-Path $env:LOCALAPPDATA 'Programs\Diktant\Diktant.exe'
 if (-not (Test-Path -LiteralPath $exe)) {
-    Write-Error 'Diktant Lite is not installed. Build it and run lite\target\release\DiktantLite.exe once.'
+    Write-Error 'Diktant is not installed. Build it and run target\release\Diktant.exe once.'
     exit 1
 }
 # The app prints UTF-8. Decode it as such, then restore the console setting.

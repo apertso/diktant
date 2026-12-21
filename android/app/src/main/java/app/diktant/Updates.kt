@@ -25,6 +25,7 @@ internal fun Context.metered() = getSystemService(ConnectivityManager::class.jav
 /** Readable text for core errors. */
 internal val Throwable.reason: String get() = when (this) {
     is uniffi.diktant_core.CoreException.Failed -> this.reason
+    is uniffi.diktant_core.CoreException.GoogleAuth -> "Google access expired. Reconnect to resume sync."
     is uniffi.diktant_core.CoreException.Cancelled -> "Cancelled"
     else -> message ?: "Unknown error"
 }

@@ -3,8 +3,8 @@ import groovy.json.JsonSlurper
 apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.android'
 
-// One version for every Diktant Lite app: lite/version.json.
-def shared = new JsonSlurper().parse(rootProject.file('../lite/version.json'))
+// One version for every Diktant app: version.json.
+def shared = new JsonSlurper().parse(rootProject.file('../version.json'))
 def keystore = System.getenv('ANDROID_KEYSTORE')
 
 android {
@@ -49,4 +49,6 @@ android {
 dependencies {
     // UniFFI's generated Kotlin bindings call the Rust core through JNA.
     implementation 'net.java.dev.jna:jna:5.17.0@aar'
+    // Google account authorization for Drive sync.
+    implementation 'com.google.android.gms:play-services-auth:22.0.0'
 }

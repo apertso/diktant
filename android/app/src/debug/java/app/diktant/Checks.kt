@@ -183,7 +183,7 @@ class Checks : Instrumentation() {
             mic.idle()
             fun tapMic(width: Int) {
                 val w = a.dp(width)
-                val h = a.dp(54)
+                val h = a.dp(48)
                 panel.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
                 panel.layout(0,0,w,h)
@@ -194,9 +194,9 @@ class Checks : Instrumentation() {
                     try { check(panel.dispatchTouchEvent(event)) } finally { event.recycle() }
                 }
             }
-            tapMic(54)
+            tapMic(48)
             check(mic.cancel.visibility == View.VISIBLE && taps == 1)
-            tapMic(164)
+            tapMic(152)
             check(!mic.action.isEnabled && taps == 2)
             mic.cancel.performClick()
             check(mic.cancel.visibility == View.GONE && mic.action.isEnabled)
@@ -240,9 +240,7 @@ class Checks : Instrumentation() {
         await("speech model") { a.ready }
         report.put("ready",now()-start)
         await("unlocked Diktant window") { a.hasWindowFocus() }
-        fun tapRecord() = main {
-            (if (ui.secondary.isShown) ui.secondary else ui.primary).performClick()
-        }
+        fun tapRecord() = main { ui.primary.performClick() }
         if (mic) {
             tapRecord()
             await("live microphone") { (a.current?.count ?: 0) >= 55 || a.current == null }
@@ -279,51 +277,38 @@ class Checks : Instrumentation() {
             main { ui.primary.performClick() }
             await("draft") { a.current == null }
             report.put("stop",now()-before)
-            return main { ui.editor.text.toString().also { check(it.isNotBlank()) } }
+            return main { History.items.first().text.also { check(it.isNotBlank()) } }
         }
+        main { History.clear() }
         feed("en-recipient")
         val first = stop()
         report.put("first",first)
         main {
-            ui.primary.performClick()
+            ui.copy(History.items.first())
             val clip = a.getSystemService(ClipboardManager::class.java).primaryClip
             check(clip?.getItemAt(0)?.text?.toString() == first) { "Copy failed" }
-            ui.original.performClick()
-            check(ui.editor.text.toString() != first)
-            ui.undo.performClick()
-            check(ui.editor.text.toString() == first)
         }
         feed("ru-list")
         main {
             ui.secondary.performClick()
-            check(a.current == null && ui.editor.text.toString() == first)
+            check(a.current == null && History.items.single().text == first)
         }
         feed("ru-amount")
         val second = stop()
         check(second != first)
         report.put("second",second)
-        main {
-            ui.undo.performClick()
-            check(ui.editor.text.toString() == first)
-            ui.editor.setText(data.getJSONArray("editor").getJSONObject(0).getString("input"))
-            ui.polish.performClick()
-            check(a.polishing)
+        val input = data.getJSONArray("editor").getJSONObject(0).getString("input")
+        val entry = main {
+            check(History.items.size == 2)
+            History.add(Draft(input,input,1,"")).also(a::polish)
         }
-        await("polish") { !a.polishing }
+        main { check(a.polishing === entry) }
+        await("polish") { a.polishing == null }
         main {
-            report.put("polished",ui.editor.text.toString())
-            ui.polish.performClick()
-            check(a.polishing)
-        }
-        SystemClock.sleep(150)
-        main {
-            ui.editor.setText("Keep this manual edit.")
-            check(!a.polishing)
-        }
-        Engine.editor.submit {}.get()
-        waitForIdleSync()
-        main {
-            check(ui.editor.text.toString() == "Keep this manual edit.")
+            report.put("polished",entry.text)
+            check(entry.raw == input && (entry.before == null || entry.before == input))
+            History.clear()
+            check(History.items.isEmpty())
             a.finish()
         }
         report.put("workflow","passed")

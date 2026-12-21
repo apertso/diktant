@@ -6,7 +6,7 @@ name: Key sync relay
 on:
   push:
     branches: [main]
-    paths: ['lite/server/**', 'lite/Cargo.lock', '.github/workflows/relay.yml']
+    paths: ['server/**', 'Cargo.lock', '.github/workflows/relay.yml']
   workflow_dispatch:
 
 permissions:
@@ -26,7 +26,6 @@ jobs:
           persist-credentials: false
       # Static musl binary: runs on any Linux host regardless of its glibc.
       - name: Build and test
-        working-directory: lite
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
           rustup target add x86_64-unknown-linux-musl

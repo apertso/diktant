@@ -10,7 +10,7 @@ if (!root || process.argv.length !== 3) {
 }
 
 for (const [platform, limit] of Object.entries(limits)) {
-  const directory = join(root, `lite-${platform}`);
+  const directory = join(root, `diktant-${platform}`);
   try {
     if (!lstatSync(directory).isDirectory()) throw new Error('expected an artifact directory');
     const files = readdirSync(directory);
