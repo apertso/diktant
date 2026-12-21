@@ -1,5 +1,5 @@
 //! Guarded one-shot insertion into the original editor.
-//! Only window handles, caret position and UI Automation identity are read,
+//! Only window handles, process identity, caret position and UI Automation metadata are read,
 //! never titles or editor contents.
 use std::mem::{size_of, zeroed};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -36,7 +36,34 @@ pub fn down(vk: u16) -> bool { unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x
 pub fn modifiers_down() -> bool { [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN].iter().any(|&k| down(k)) }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Field { focus: Focus, runtime: Vec<i32> }
+pub struct Field { focus: Focus, runtime: Vec<i32>, paste: Shortcut }
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Shortcut { Standard, Terminal }
+
+fn shortcut(class: &str, process: impl FnOnce() -> Option<String>) -> Shortcut {
+    // wmux has ordinary text fields too. Only its xterm input uses terminal paste.
+    if class.split_ascii_whitespace().any(|c| c == "xterm-helper-textarea")
+        && process().is_some_and(|name| name.eq_ignore_ascii_case("wmux.exe")) {
+        Shortcut::Terminal
+    } else { Shortcut::Standard }
+}
+
+fn process_name(pid: u32) -> Option<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() { return None; }
+        let mut path = [0u16; 1024];
+        let mut len = path.len() as u32;
+        let ok = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len);
+        CloseHandle(process);
+        if ok == 0 { return None; }
+        let path = String::from_utf16_lossy(&path[..len as usize]);
+        Some(std::path::Path::new(&path).file_name()?.to_string_lossy().into_owned())
+    }
+}
 
 enum Read { Field(Field), Pending, No }
 
@@ -75,7 +102,9 @@ fn read_once(automation: &windows::Win32::UI::Accessibility::IUIAutomation, expe
             let runtime = std::slice::from_raw_parts((*sa).pvData as *const i32, count).to_vec();
             let _ = windows::Win32::System::Ole::SafeArrayDestroy(sa);
             if runtime.is_empty() { return Ok(Read::Pending); }
-            Ok(if focus() == Some(expected) { Read::Field(Field { focus: expected, runtime }) } else { Read::No })
+            let class = item.CurrentClassName().unwrap_or_default().to_string();
+            let paste = shortcut(&class, || process_name(item.CurrentProcessId().ok()? as u32));
+            Ok(if focus() == Some(expected) { Read::Field(Field { focus: expected, runtime, paste }) } else { Read::No })
         }
     })();
     r.unwrap_or(Read::Pending)
@@ -173,14 +202,24 @@ unsafe fn replace(formats: &[(u32, Vec<u8>)]) -> bool {
     ok
 }
 
-fn send_paste() -> bool {
-    // A single Ctrl+V also handles lists. Never Enter, even for multiline drafts.
+fn paste_keys(shortcut: Shortcut) -> &'static [(u16, bool)] {
+    const V: u16 = b'V' as u16;
+    match shortcut {
+        Shortcut::Standard => &[(VK_CONTROL, false), (V, false), (V, true), (VK_CONTROL, true)],
+        Shortcut::Terminal => &[(VK_CONTROL, false), (VK_SHIFT, false), (V, false),
+            (V, true), (VK_SHIFT, true), (VK_CONTROL, true)],
+    }
+}
+
+fn send_paste(shortcut: Shortcut) -> bool {
+    // One chord, never Enter or a second paste attempt.
     let key = |vk: u16, up: bool| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: 0, dwFlags: if up { KEYEVENTF_KEYUP } else { 0 }, time: 0, dwExtraInfo: 0 } },
     };
-    let inputs = [key(VK_CONTROL, false), key(b'V' as u16, false), key(b'V' as u16, true), key(VK_CONTROL, true)];
-    unsafe { SendInput(4, inputs.as_ptr(), size_of::<INPUT>() as i32) == 4 }
+    let inputs: Vec<_> = paste_keys(shortcut).iter().map(|&(vk, up)| key(vk, up)).collect();
+    let count = inputs.len() as u32;
+    unsafe { SendInput(count, inputs.as_ptr(), size_of::<INPUT>() as i32) == count }
 }
 
 pub enum Paste { Sent, Busy, Failed }
@@ -206,7 +245,7 @@ impl Clipboard {
             if GetClipboardOwner() != self.owner { return Paste::Failed; }
             self.pending = Some((sequence, backup));
         }
-        if focus() != Some(target.focus) || modifiers_down() || !send_paste() {
+        if focus() != Some(target.focus) || modifiers_down() || !send_paste(target.paste) {
             self.restore();
             return Paste::Failed;
         }
@@ -236,6 +275,32 @@ impl Clipboard {
             let ok = put(CF_UNICODETEXT, &payload);
             CloseClipboard();
             ok
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_wmux_terminal_uses_shift_paste() {
+        let terminal = "xterm-helper-textarea";
+        let wmux = || Some("WMux.exe".to_owned());
+        assert_eq!(shortcut(terminal, wmux), Shortcut::Terminal);
+        assert_eq!(shortcut("search", wmux), Shortcut::Standard);
+        assert_eq!(shortcut(terminal, || Some("Code.exe".into())), Shortcut::Standard);
+        assert_eq!(shortcut(terminal, || None), Shortcut::Standard);
+        assert!(process_name(std::process::id()).is_some());
+    }
+
+    #[test]
+    fn paste_sends_one_chord_and_releases_modifiers() {
+        for (binding, keys) in [(Shortcut::Standard, vec![VK_CONTROL, 86]),
+                                (Shortcut::Terminal, vec![VK_CONTROL, VK_SHIFT, 86])] {
+            let expected: Vec<_> = keys.iter().map(|&k| (k, false))
+                .chain(keys.iter().rev().map(|&k| (k, true))).collect();
+            assert_eq!(paste_keys(binding), expected);
         }
     }
 }

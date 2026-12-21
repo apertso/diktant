@@ -44,9 +44,12 @@ internal fun progress(block: (Long, Long) -> Unit) = object : ProgressListener {
 internal object Downloads {
     @Volatile var active: CancelToken? = null
 
-    fun speech(dir: File, report: (Long, Long) -> Unit) {
+    fun speech(dir: File, cohere: Boolean, report: (Long, Long) -> Unit) {
         val token = CancelToken().also { active = it }
-        try { prepareModels(dir.path, emptyList(), progress(report), token) } finally { active = null }
+        try {
+            if (cohere) uniffi.diktant_core.prepareCohere(dir.path, progress(report), token)
+            else prepareModels(dir.path, emptyList(), progress(report), token)
+        } finally { active = null }
     }
 
     // Pinned like android/device.py. Offered on the first Polish request only.

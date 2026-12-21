@@ -94,6 +94,7 @@ struct Settings: Codable {
     var shortcut = "⌃⌥Space"
     // Missing in older preference files. Azure is the default when configured.
     var useAzure: Bool?
+    var cohere: Bool? // Offline choice stays on this device.
     var azureResource: String?
     var editor = "raw"
     var bar = true

@@ -106,11 +106,14 @@ struct SettingsPage: View {
                 Spacer()
                 if app.settings.useAzure != false { getKey("https://ai.azure.com/") }
             }
-            Picker("Speech recognition", selection: Binding(get: { app.settings.useAzure != false }, set: { app.set(\.useAzure, $0) })) {
-                Text("Azure MAI 2.5 Clean (cloud)").tag(true)
-                Text("GigaAM v4 (on device)").tag(false)
+            Picker("Speech recognition", selection: Binding(get: { app.speechChoice }, set: { app.chooseSpeech($0) })) {
+                Text("Azure MAI 2.5 Clean (cloud)").tag(0)
+                Text("GigaAM v4 (on device)").tag(1)
+                Text("Cohere Nano (on device)").tag(2)
             }
             .labelsHidden()
+            .disabled(app.download != nil || app.stage != .idle)
+            if app.speechChoice == 2 { note("Automatically detects 14 languages on this Mac.") }
             if app.settings.useAzure != false {
                 TextField("Resource name or Foundry project URL", text: $resource).modifier(Box())
                 keyRow("Azure API key", $azureKey, saved: app.azureSaved, remove: { removing = .azure }) {
@@ -119,7 +122,7 @@ struct SettingsPage: View {
                 }
                 if !azureError.isEmpty { note(azureError, Palette.error) }
                 note("Microsoft receives audio. Fees may apply.")
-            } else { note("Runs on this Mac, in Russian and English.") }
+            } else if app.speechChoice == 1 { note("Runs on this Mac, in Russian and English.") }
             offline
 
             HStack {
@@ -148,7 +151,7 @@ struct SettingsPage: View {
         }
     }
 
-    /// GigaAM is optional with Azure. It takes over when Azure is unavailable.
+    /// The local model is optional with Azure. It takes over when Azure is unavailable.
     @ViewBuilder private var offline: some View {
         if app.download != nil {
             HStack {
@@ -157,7 +160,7 @@ struct SettingsPage: View {
             }
         } else if case .missing(let bytes) = app.model {
             HStack {
-                note(app.settings.useAzure != false ? "Optional offline model for when Azure is unavailable." : "GigaAM needs a one-time download.")
+                note(app.settings.useAzure != false ? "Optional offline model for when Azure is unavailable." : "\(app.offlineName) needs a one-time download.")
                 Spacer()
                 Button("Download \(mb(bytes))") { app.prepare() }.buttonStyle(Look(kind: .plain))
             }

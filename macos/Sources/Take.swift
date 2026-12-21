@@ -35,7 +35,7 @@ struct Dictated: Identifiable {
     var issue: String
     /// An edit that arrived after the text was inserted.
     var suggestion: String?
-    /// Set only when Azure failed and GigaAM transcribed the recording instead.
+    /// Set only when Azure failed and the offline model transcribed the recording instead.
     var audio: [Int16]?
 }
 

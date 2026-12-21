@@ -69,6 +69,11 @@ internal class Recognition(context: Context) {
         }
         set(value) = prefs.edit().putString("dictionary", JSONObject(value).toString()).apply()
 
+    // Device-local like Windows. Sync only selects cloud versus offline.
+    var cohere get() = prefs.getBoolean("cohere", false)
+        set(value) = prefs.edit().putBoolean("cohere", value).apply()
+    val offlineName get() = if (cohere) "Cohere Nano" else "GigaAM"
+
     var azure get() = enabled
         set(value) = prefs.edit().putBoolean("azure", value).apply()
     val azureResource get() = if (prefs.contains("key")) resource else ""

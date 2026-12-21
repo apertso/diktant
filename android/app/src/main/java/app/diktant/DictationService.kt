@@ -177,8 +177,9 @@ class DictationService : AccessibilityService() {
         capture = current
         bubble.recording()
         // Queue warm-up before the first phrase. Capture starts immediately, even cold.
-        val loaded = Engine.speech.submit { Engine.prepare(filesDir) }
         val recognition = Recognition(this)
+        val cohere = recognition.cohere
+        val loaded = Engine.speech.submit { Engine.prepare(filesDir, cohere = cohere) }
         fun active(block: () -> Unit) = mainExecutor.execute {
             if (connected && capture === current) block()
         }
