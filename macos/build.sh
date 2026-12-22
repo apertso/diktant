@@ -24,7 +24,9 @@ cargo build --release --target $TARGET -p diktant-core
 cargo run -q -p uniffi-bindgen -- generate --library target/$TARGET/release/libdiktant_core.dylib \
     --language swift --no-format --out-dir "$OUT/gen"
 
+# CI keeps the compiled Apple framework modules between builds.
 swiftc -O -wmo -swift-version 5 -target arm64-apple-macos14.0 -module-name Diktant \
+    ${SWIFT_MODULE_CACHE:+-module-cache-path "$SWIFT_MODULE_CACHE"} \
     -Xcc -fmodule-map-file="$OUT/gen/diktant_coreFFI.modulemap" -I "$OUT/gen" \
     "$OUT/gen/diktant_core.swift" macos/Sources/*.swift \
     target/$TARGET/release/libdiktant_core.a \

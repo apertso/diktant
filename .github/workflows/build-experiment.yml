@@ -14,15 +14,9 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
-  # Same job name and environment as apps.yml, so it restores the same dependency cache.
   windows:
     runs-on: windows-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        prime: ['no', 'yes', 'no-again']
-    name: windows prime-${{ matrix.prime }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -31,43 +25,22 @@ jobs:
         with:
           save-if: false
           cache-bin: false
-      - name: Runner details
-        shell: pwsh
-        run: |
-          "RESULT cpu $((Get-CimInstance Win32_Processor).Name)"
-          $d = Get-MpComputerStatus -ErrorAction SilentlyContinue
-          "RESULT defender realtime=$($d.RealTimeProtectionEnabled) onaccess=$($d.OnAccessProtectionEnabled)"
       - name: Build
         shell: bash
+        env:
+          RUSTC_BOOTSTRAP: 1
         run: |
-          build() { cargo rustc --locked --release -p diktant -- -Cllvm-args=-inline-threshold=100; }
-          du -sm target/release | sed 's/^/RESULT target MB /'
-          if [ "${{ matrix.prime }}" = yes ]; then SECONDS=0; find target/release -type f -print0 | xargs -0 -P 8 -n 40 cat > /dev/null; echo "RESULT prime ${SECONDS}s"; fi
+          units() { python - <<'PY'
+          import re,glob,json,os
+          f=max(glob.glob('target/cargo-timings/cargo-timing-*.html'),key=os.path.getmtime)
+          d=json.loads(re.search(r'UNIT_DATA = (\[.*?\]);',open(f,encoding='utf-8').read(),re.S).group(1))
+          for u in sorted(d,key=lambda u:-u['duration'])[:8]: print('RESULT unit',u['name'],u.get('target'),u.get('mode'),'start',u['start'],'took',u['duration'])
+          PY
+          }
+          build() { cargo rustc --locked --release --timings -p diktant -- -Cllvm-args=-inline-threshold=100 -Ztime-passes 2>&1 | tee log.txt | grep -v '^time:' ; grep -E '^time: +([5-9]|[0-9]{2,})\.' log.txt | sed 's/^/RESULT /'; units; }
           SECONDS=0; build; echo "RESULT first ${SECONDS}s"
           touch core/src/lib.rs windows/src/main.rs
-          SECONDS=0; build; echo "RESULT second ${SECONDS}s size $(stat -c %s target/release/Diktant.exe)"
-
-  lld:
-    runs-on: windows-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        parts: [1, 4]
-    name: windows lld-${{ matrix.parts }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-      - name: Build twice
-        shell: bash
-        env:
-          RUSTFLAGS: -Clinker-plugin-lto -Clinker=rust-lld -Clink-arg=/opt:lldltopartitions=${{ matrix.parts }}
-        run: |
-          build() { cargo rustc --locked --release --target x86_64-pc-windows-msvc -p diktant -- -Cllvm-args=-inline-threshold=100; }
-          SECONDS=0; build; echo "RESULT cold ${SECONDS}s"
-          touch core/src/lib.rs windows/src/main.rs
-          SECONDS=0; build; echo "RESULT warm ${SECONDS}s size $(stat -c %s target/x86_64-pc-windows-msvc/release/Diktant.exe)"
+          SECONDS=0; build; echo "RESULT second ${SECONDS}s"
 
   macos:
     runs-on: macos-15-intel
@@ -80,15 +53,14 @@ jobs:
         with:
           save-if: false
           cache-bin: false
-      - name: Time each part
+      - name: Core with more codegen units
         run: |
-          SECONDS=0; rustup target add aarch64-apple-darwin; echo "RESULT rustup ${SECONDS}s"
+          rustup target add aarch64-apple-darwin
           export CARGO_PROFILE_RELEASE_STRIP=false MACOSX_DEPLOYMENT_TARGET=14.0
-          T=aarch64-apple-darwin; G=target/gen; mkdir -p $G
-          SECONDS=0; cargo build --locked --release --target $T -p diktant-core; echo "RESULT core ${SECONDS}s"
-          ls -l target/$T/release/libdiktant_core.*
-          SECONDS=0; cargo build --locked -p uniffi-bindgen; echo "RESULT bindgen build ${SECONDS}s"
-          for i in 1 2; do SECONDS=0; target/debug/uniffi-bindgen generate --library target/$T/release/libdiktant_core.dylib --language swift --no-format --out-dir $G; echo "RESULT generate $i ${SECONDS}s"; done
-          SECONDS=0; target/debug/uniffi-bindgen generate --library target/$T/release/libdiktant_core.a --language swift --no-format --out-dir $G-a && echo "RESULT generate from .a ${SECONDS}s" || true
-          diff -r $G $G-a && echo "RESULT same bindings" || true
-          SECONDS=0; cargo rustc --locked --release --target $T -p diktant-core --lib --crate-type staticlib --config 'profile.release.lto="off"'; echo "RESULT staticlib only ${SECONDS}s"
+          T=aarch64-apple-darwin
+          for n in 1 4 16; do
+            touch core/src/lib.rs; SECONDS=0
+            cargo build --locked --release --target $T -p diktant-core --config "profile.release.package.diktant-core.codegen-units=$n"
+            took=$SECONDS; cp target/$T/release/libdiktant_core.dylib /tmp/c.dylib; strip -x /tmp/c.dylib
+            echo "RESULT core units=$n ${took}s dylib $(stat -f %z /tmp/c.dylib)"
+          done

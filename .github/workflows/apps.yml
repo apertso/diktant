@@ -105,7 +105,7 @@ jobs:
         run: node scripts/check-bundle-sizes.mjs out windows
 
   android:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     concurrency:
       group: diktant-android-${{ github.event_name }}-${{ github.ref }}
@@ -124,7 +124,6 @@ jobs:
           cache-jdk: false
       - name: Rust version
         id: tools
-        shell: bash
         run: echo "rustc=$(rustc -V)" >> "$GITHUB_OUTPUT"
       - name: Cache llama.cpp library
         id: llama
@@ -141,20 +140,20 @@ jobs:
             android/app/src/main/jniLibs/arm64-v8a/libdiktant_core.so
             android/app/src/main/java/uniffi
           key: android-core-${{ runner.os }}-${{ steps.tools.outputs.rustc }}-${{ env.DIKTANT_UPDATE_URL }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'core/**', 'bindgen/**', 'android/core.ps1', 'version.json', 'gigaam-v4.json', 'update-key.pub') }}
-      # The runner image already has the SDK platform and build tools.
-      - name: Install the NDK
+      # The runner image has the SDK and normally this NDK too.
+      - name: Check the NDK
         if: steps.llama.outputs.cache-hit != 'true' || steps.core.outputs.cache-hit != 'true'
-        shell: pwsh
         run: |
-          & "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat" --install "ndk;29.0.14033849" | Out-Null
+          ndk="$ANDROID_HOME/ndk/29.0.14206865"
+          [ -d "$ndk" ] || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;29.0.14206865" > /dev/null
           # sdkmanager can skip a package and still report success.
-          if ($LASTEXITCODE -or !(Test-Path "$env:ANDROID_HOME\ndk\29.0.14033849\source.properties")) { throw 'NDK installation failed' }
+          test -f "$ndk/source.properties"
       - name: Build llama.cpp library
         if: steps.llama.outputs.cache-hit != 'true'
         shell: pwsh
         working-directory: android
         run: |
-          python -m pip install --disable-pip-version-check "uv==0.13.12"
+          pipx install "uv==0.13.12"
           if ($LASTEXITCODE) { throw 'uv installation failed' }
           ./setup.ps1
           ./native.ps1 -SkipCore
@@ -187,7 +186,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          ./gradlew.bat --no-daemon --build-cache assembleRelease
+          ./gradlew --no-daemon --build-cache assembleRelease
           if ($LASTEXITCODE) { throw 'gradle failed' }
           $v = (Get-Content ../version.json | ConvertFrom-Json).version
           New-Item -ItemType Directory -Force ../out/diktant-android | Out-Null
@@ -218,6 +217,14 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-bin: false
+      - name: Swift version
+        id: swift
+        run: echo "id=$ImageVersion-$(swiftc --version 2>/dev/null | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      - name: Cache Apple framework modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/swift-modules
+          key: swift-modules-${{ runner.arch }}-${{ steps.swift.outputs.id }}
       - name: Signing certificate (optional)
         if: env.HAS_CERT == 'true'
         env:
@@ -237,6 +244,7 @@ jobs:
           echo "MACOS_SIGN_IDENTITY=$MACOS_SIGN_IDENTITY" >> "$GITHUB_ENV"
       - name: Build and package
         env:
+          SWIFT_MODULE_CACHE: ${{ runner.temp }}/swift-modules
           DIKTANT_GOOGLE_CLIENT_ID: ${{ vars.DIKTANT_GOOGLE_CLIENT_ID }}
           DIKTANT_GOOGLE_CLIENT_SECRET: ${{ secrets.DIKTANT_GOOGLE_CLIENT_SECRET }}
           APPLE_ID: ${{ secrets.APPLE_ID }}

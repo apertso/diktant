@@ -1,11 +1,11 @@
 # Build the Rust core for Android ARM64 and generate the Kotlin bindings.
-# Needs ANDROID_HOME with NDK 29.0.14033849 and: rustup target add aarch64-linux-android
+# Needs ANDROID_HOME with NDK 29.0.14206865 and: rustup target add aarch64-linux-android
 param([string]$Profile = "release")
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 try {
-    $ndk = "$env:ANDROID_HOME/ndk/29.0.14033849"
+    $ndk = "$env:ANDROID_HOME/ndk/29.0.14206865"
     $hostTag = if ($IsLinux) { 'linux-x86_64' } elseif ($IsMacOS) { 'darwin-x86_64' } else { 'windows-x86_64' }
     $bin = "$ndk/toolchains/llvm/prebuilt/$hostTag/bin"
     $ext = if ($IsLinux -or $IsMacOS) { '' } else { '.cmd' }

@@ -2,7 +2,7 @@ param([string]$Target = "diktant", [switch]$SkipCore)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
-    $ndk = "$env:ANDROID_HOME/ndk/29.0.14033849"
+    $ndk = "$env:ANDROID_HOME/ndk/29.0.14206865"
     $exe = if ($IsLinux -or $IsMacOS) { '' } else { '.exe' }
     $hostTag = if ($IsLinux) { 'linux-x86_64' } elseif ($IsMacOS) { 'darwin-x86_64' } else { 'windows-x86_64' }
     $cmake = "$PSScriptRoot/deps/tools/cmake/data/bin/cmake$exe"

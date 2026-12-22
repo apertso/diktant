@@ -10,7 +10,7 @@ def keystore = System.getenv('ANDROID_KEYSTORE')
 android {
     namespace 'app.diktant'
     compileSdk 36
-    ndkVersion '29.0.14033849'
+    ndkVersion '29.0.14206865'
     defaultConfig {
         applicationId 'app.diktant'
         minSdk 30
