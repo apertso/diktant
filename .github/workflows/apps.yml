@@ -65,6 +65,14 @@ jobs:
     env:
       HAS_CERT: ${{ secrets.WINDOWS_CERT_PFX != '' }}
     steps:
+      # The first compiler and linker start on a fresh runner takes about 20 s.
+      # Get it done during checkout and cache restore.
+      - name: Warm up the compiler
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          echo 'fn main() {}' > warm.rs
+          rustc -O warm.rs < /dev/null > /dev/null 2>&1 &
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -217,14 +225,6 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-bin: false
-      - name: Swift version
-        id: swift
-        run: echo "id=$ImageVersion-$(swiftc --version 2>/dev/null | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
-      - name: Cache Apple framework modules
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/swift-modules
-          key: swift-modules-${{ runner.arch }}-${{ steps.swift.outputs.id }}
       - name: Signing certificate (optional)
         if: env.HAS_CERT == 'true'
         env:
@@ -244,7 +244,6 @@ jobs:
           echo "MACOS_SIGN_IDENTITY=$MACOS_SIGN_IDENTITY" >> "$GITHUB_ENV"
       - name: Build and package
         env:
-          SWIFT_MODULE_CACHE: ${{ runner.temp }}/swift-modules
           DIKTANT_GOOGLE_CLIENT_ID: ${{ vars.DIKTANT_GOOGLE_CLIENT_ID }}
           DIKTANT_GOOGLE_CLIENT_SECRET: ${{ secrets.DIKTANT_GOOGLE_CLIENT_SECRET }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
