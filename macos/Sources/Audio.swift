@@ -42,10 +42,11 @@ struct AudioInput: Hashable {
 
 /// Microphone capture converted to 16 kHz mono PCM16 in 20 ms frames.
 final class Microphone {
-    private var engine = AVAudioEngine()
-    private var converter: AVAudioConverter?
+    private var engine: AVAudioEngine?
     private let queue = DispatchQueue(label: "diktant.audio")
     private var pending: [Int16] = []
+    private var stream = UUID()
+    private var received = false
     private let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
 
     static func requestAccess(_ done: @escaping (Bool) -> Void) {
@@ -57,9 +58,10 @@ final class Microphone {
     }
 
     /// frames receives 320-sample chunks on a private queue. An unplugged device falls back to the system default.
-    func start(device: String?, _ frames: @escaping ([Int16]) -> Void) throws {
+    func start(device: String?, retry: Bool = true, failed: @escaping (Error) -> Void,
+               _ frames: @escaping ([Int16]) -> Void) throws {
         // A new engine follows the current devices.
-        engine = AVAudioEngine()
+        let engine = AVAudioEngine()
         let input = engine.inputNode
         if let device, let found = AudioInput.all().first(where: { $0.uid == device }), let unit = input.audioUnit {
             var id = found.id
@@ -75,8 +77,8 @@ final class Microphone {
               let conv = AVAudioConverter(from: format, to: target) else {
             throw NSError(domain: "Diktant", code: 1, userInfo: [NSLocalizedDescriptionKey: "Microphone unavailable"])
         }
-        converter = conv
-        pending.removeAll()
+        let id = UUID()
+        queue.sync { stream = id; received = false; pending.removeAll() }
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             guard let self else { return }
             let ratio = 16000 / format.sampleRate
@@ -93,6 +95,8 @@ final class Microphone {
             guard error == nil, let p = out.int16ChannelData?[0] else { return }
             let samples = Array(UnsafeBufferPointer(start: p, count: Int(out.frameLength)))
             self.queue.async {
+                guard self.stream == id, !samples.isEmpty else { return }
+                self.received = true
                 self.pending.append(contentsOf: samples)
                 while self.pending.count >= 320 {
                     frames(Array(self.pending[0..<320]))
@@ -101,14 +105,27 @@ final class Microphone {
             }
         }
         engine.prepare()
-        try engine.start()
+        do { try engine.start() }
+        catch { input.removeTap(onBus: 0); throw error }
+        self.engine = engine
+        // A running engine can fail to deliver a first buffer after a device change.
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(300)) { [weak self, weak engine] in
+            guard let self, let engine, self.engine === engine, self.queue.sync(execute: { !self.received }) else { return }
+            self.stop({ _ in }, done: {})
+            guard retry else { return failed(Failure("Microphone unavailable. Check the input in Settings.")) }
+            do { try self.start(device: device, retry: false, failed: failed, frames) }
+            catch { failed(error) }
+        }
     }
 
     /// Stop capture; the remaining partial frame is delivered before done runs.
     func stop(_ frames: @escaping ([Int16]) -> Void, done: @escaping () -> Void) {
+        guard let engine else { return done() }
+        self.engine = nil
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         queue.async {
+            self.stream = UUID()
             if !self.pending.isEmpty { frames(self.pending); self.pending.removeAll() }
             done()
         }

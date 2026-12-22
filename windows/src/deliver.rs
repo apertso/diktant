@@ -35,6 +35,37 @@ pub fn down(vk: u16) -> bool { unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x
 
 pub fn modifiers_down() -> bool { [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN].iter().any(|&k| down(k)) }
 
+/// Whether a key or mouse button went down since the last call. Leaves out modifiers, the
+/// dictation shortcut, and clicks on Diktant itself.
+pub fn touched(shortcut: u16) -> bool {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, WindowFromPoint};
+    // Every key is read each time, because reading is what clears "pressed since last call".
+    let pressed = (1..=254u16).filter(|&k| unsafe { GetAsyncKeyState(k as i32) } != 0).collect::<Vec<_>>();
+    let own_click = || unsafe {
+        let mut at = POINT { x: 0, y: 0 };
+        let mut pid = 0;
+        GetCursorPos(&mut at) != 0 && GetWindowThreadProcessId(WindowFromPoint(at), &mut pid) != 0 && pid == GetCurrentProcessId()
+    };
+    pressed.into_iter().any(|k| k != shortcut && match k {
+        VK_SHIFT | VK_CONTROL | VK_MENU | VK_LWIN | VK_RWIN | VK_LSHIFT..=VK_RMENU => false,
+        VK_LBUTTON | VK_RBUTTON | VK_MBUTTON | VK_XBUTTON1 | VK_XBUTTON2 => !own_click(),
+        _ => true,
+    })
+}
+
+/// The field to paste into. While loading, a page can replace the field that had focus or focus
+/// one late. Follow it only if the user touched nothing, so a move they made is never guessed at.
+pub fn destination<T: PartialEq>(initial: Option<T>, last: Option<T>, touched: bool) -> Result<T, &'static str> {
+    let last = last.ok_or("Could not verify the input before paste")?;
+    match initial {
+        Some(field) if field == last => Ok(last),
+        _ if !touched => Ok(last),
+        Some(_) => Err("Editor changed"),
+        None => Err("Could not verify the input at recording start"),
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Field { focus: Focus, runtime: Vec<i32>, paste: Shortcut }
 
@@ -292,6 +323,16 @@ mod tests {
         assert_eq!(shortcut(terminal, || Some("Code.exe".into())), Shortcut::Standard);
         assert_eq!(shortcut(terminal, || None), Shortcut::Standard);
         assert!(process_name(std::process::id()).is_some());
+    }
+
+    #[test]
+    fn paste_follows_a_field_the_page_moved_but_not_one_the_user_moved() {
+        assert_eq!(destination(Some(1), Some(1), true), Ok(1));
+        assert_eq!(destination(Some(1), Some(2), false), Ok(2));
+        assert_eq!(destination(None, Some(2), false), Ok(2));
+        assert!(destination(Some(1), Some(2), true).is_err());
+        assert!(destination(None, Some(2), true).is_err());
+        assert!(destination(Some(1), None, false).is_err());
     }
 
     #[test]

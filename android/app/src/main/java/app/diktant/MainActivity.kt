@@ -13,10 +13,17 @@ import android.view.WindowManager
 import android.widget.PopupMenu
 import java.util.concurrent.Executors
 
+private const val SAVE_RECORDING = 82
+
 class MainActivity : Activity() {
     internal lateinit var ui: Screen
     internal var ready = false
     internal var current: Capture? = null
+        private set(value) {
+            field?.let(Sounds::end)
+            field = value
+        }
+    private var saving: Entry? = null
     internal var polishing: Entry? = null
     private var retrying = false
     private var failure = false
@@ -151,6 +158,35 @@ class MainActivity : Activity() {
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code, result, data)
         if (code == Sync.SIGN_IN) Sync.signedIn(this, data)
+        if (code == SAVE_RECORDING) {
+            val entry = saving
+            saving = null
+            if (result != RESULT_OK) return
+            val uri = data?.data ?: return
+            val audio = entry?.audio
+            if (audio == null) { ui.status.text = "Recording no longer available"; return }
+            val bytes = audio.wav()
+            Engine.cloud.execute {
+                val saved = runCatching { checkNotNull(contentResolver.openOutputStream(uri)).use { it.write(bytes) } }
+                runOnUiThread {
+                    if (!isDestroyed && current == null)
+                        ui.status.text = if (saved.isSuccess) "Recording saved" else "Couldn’t save recording"
+                }
+            }
+        }
+    }
+
+    private fun saveRecording(entry: Entry) {
+        if (entry.audio == null) return
+        val stamp = android.text.format.DateFormat.format("yyyy-MM-dd-HH-mm-ss", entry.time)
+        val picker = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("audio/wav").putExtra(Intent.EXTRA_TITLE, "Diktant-${stamp}.wav")
+        saving = entry
+        try { startActivityForResult(picker, SAVE_RECORDING) }
+        catch (_: ActivityNotFoundException) {
+            saving = null
+            ui.status.text = "Couldn’t open the file picker"
+        }
     }
 
     override fun onResume() {
@@ -254,7 +290,15 @@ class MainActivity : Activity() {
                 .setPositiveButton("Copy") { _, _ -> copy(entry.raw) }
                 .setNegativeButton("Close", null).show()
         }
-        if (entry.audio != null) item("Retry with Azure") { retry(entry) }
+        if (!entry.failed) item("Copy original") { copy(entry.raw) }
+        if (entry.audio != null) {
+            item("Play recording") {
+                if (retrying) ui.status.text = "Finish dictating first"
+                else entry.audio?.let { audio -> Sounds.play(audio) { ui.status.text = it } }
+            }
+            item("Save recording…") { saveRecording(entry) }
+            if (entry.retryAzure) item("Retry with Azure") { retry(entry) }
+        }
         if (polishing === entry) item("Cancel Polish") {
             cancelEdit()
             idle("Polish cancelled")
@@ -274,26 +318,22 @@ class MainActivity : Activity() {
     /** Sends the latest recording that Azure missed once more. */
     private fun retry(entry: Entry) {
         val audio = entry.audio ?: return
-        if (!free()) return
+        if (!free() || !entry.retryAzure) return
         if (!Recognition(this).configured) { ui.status.text = "Set up Azure in Settings to retry."; return }
         retrying = true
+        Sounds.stop()
         ui.status.text = "Retrying with Azure…"
         recorder.execute {
-            val result = runCatching { Take(Recognition(this)).use { take -> audio.forEach(take::add); take.finish() } }
+            val result = runCatching { Take(Recognition(this)).use { it.finish(replay = audio) } }
             runOnUiThread {
                 retrying = false
                 if (isDestroyed) return@runOnUiThread
                 val draft = result.getOrNull()
-                val done = draft != null && draft.audio == null && draft.text.isNotEmpty()
-                if (done) History.update(entry) {
-                    raw = draft.raw
-                    text = draft.text
-                    issue = draft.issue
-                    this.audio = null
-                    before = null
-                    suggestion = null
+                val done = draft != null && !draft.retryAzure && draft.text.isNotEmpty()
+                if (done) History.retried(entry, draft) else {
+                    draft?.audio?.close()
+                    Sounds.problem(this)
                 }
-                if (done) History.await(entry, draft!!)
                 if (current == null) idle(if (done) "Transcribed with Azure" else if (entry.failed) "Azure is still unavailable. Recording kept." else "Azure is still unavailable. Text kept.")
                 updates.installWhenIdle()
             }
@@ -355,6 +395,7 @@ class MainActivity : Activity() {
             if (code == 72) { floatingNotice(); if (DictationService.live == null) floatingSetup() } else start()
         }
         else {
+            Sounds.problem(this)
             idle("Allow microphone access to record.")
             if (!shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
                 android.app.AlertDialog.Builder(this).setTitle("Microphone access is off")
@@ -369,7 +410,7 @@ class MainActivity : Activity() {
     private fun start() {
         if (current != null || isDestroyed) return
         cancelEdit()
-        val capture = Capture()
+        val capture = Sounds.begin(this) ?: return idle("Finish dictating first")
         current = capture
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         ui.record()
@@ -381,7 +422,10 @@ class MainActivity : Activity() {
             try {
                 Take(Recognition(this)) { text -> active { ui.partial(text) } }.use { take ->
                     source(capture, take, {
-                        active { if (!capture.stopped) ui.status.text = "Listening · Tap Stop when finished" }
+                        active {
+                            capture.opened()
+                            if (!capture.stopped) ui.status.text = "Listening · Tap Stop when finished"
+                        }
                     }, { rms ->
                         active {
                             ui.level(capture.count,rms)
@@ -393,11 +437,12 @@ class MainActivity : Activity() {
                     })
                     reading = false
                     if (capture.cancelled) return@execute
-                    active { ui.finishing() }
-                    val result = take.finish()
+                    active { capture.stop(); ui.finishing() }
+                    val result = capture.finish(take)
                     active {
                         current = null
-                        if (result.audio != null && result.text.isEmpty()) {
+                        if (result.text.isEmpty()) Sounds.problem(this)
+                        if (result.retryAzure && result.text.isEmpty()) {
                             History.add(result)
                             ui.top()
                             idle("${result.issue} · Recording kept")
@@ -417,6 +462,7 @@ class MainActivity : Activity() {
             } catch (_: Exception) {
                 active {
                     current = null
+                    Sounds.problem(this)
                     idle(if (reading) "Microphone unavailable. Check access or close other recording apps."
                         else "Couldn’t transcribe this take. Try again.")
                 }
@@ -425,7 +471,7 @@ class MainActivity : Activity() {
     }
 
     private fun stop() {
-        current?.stopped = true
+        current?.stop()
         ui.finishing()
     }
 
@@ -486,6 +532,7 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        if (current == null) Sounds.stopPlayback()
         if (current != null && current?.stopped == false) stop()
         super.onStop()
     }

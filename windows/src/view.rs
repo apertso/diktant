@@ -22,7 +22,7 @@ pub const WHITE: u32 = 0xffffff;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Choice { Shortcut, Device, Speech, Editor }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Flag { Bar, Startup, Updates }
+pub enum Flag { Bar, Sounds, Startup, Updates }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Key { Azure, Groq }
 

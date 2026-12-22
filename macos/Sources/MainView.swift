@@ -169,7 +169,7 @@ struct HomePage: View {
 
     @ViewBuilder private var actions: some View {
         switch app.stage {
-        case .recording:
+        case .starting, .recording:
             Button { app.stop() } label: { Tag("Stop dictation", .stop, 18) }.buttonStyle(Look(kind: .stop))
             Button("Cancel") { app.cancel() }.buttonStyle(Look(kind: .plain))
         case .processing:
@@ -295,7 +295,11 @@ struct EntryRow: View {
         IconButton(mark: .dots, help: "More actions", size: 18) {
             let menu = ActionMenu()
             menu.add("Copy original") { app.copy(entry.original) }
-            if entry.audio != nil, app.stage == .idle, app.cloud { menu.add("Retry with Azure") { app.retry(entry) } }
+            if entry.audio != nil {
+                menu.add("Play recording") { app.play(entry.id) }
+                menu.add("Save recording…") { app.saveRecording(entry.id) }
+                if entry.retryAzure, app.stage == .idle, app.cloud { menu.add("Retry with Azure") { app.retry(entry) } }
+            }
             menu.addItem(.separator())
             menu.add("Delete dictation") { app.remove(entry) }
             menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)

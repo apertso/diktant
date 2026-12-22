@@ -40,6 +40,11 @@ internal class DictationTarget {
     private var commit: ((String) -> Unit)? = null
     private var original: ((String) -> Unit)? = null
     fun focus(insert: ((String) -> Unit)?) { commit = insert }
+    /** Android explicitly reported a restart of this same editor, without a focus loss. */
+    fun restart(insert: (String) -> Unit) {
+        if (original != null && original === commit) original = insert
+        commit = insert
+    }
     fun begin(): Boolean {
         original = commit
         return original != null
@@ -66,7 +71,12 @@ class DictationService : AccessibilityService() {
 
     private val worker = Executors.newSingleThreadExecutor()
     private val target = DictationTarget()
+    private var editor: EditorInfo? = null
     private var capture: Capture? = null
+        set(value) {
+            field?.let(Sounds::end)
+            field = value
+        }
     private val bubble by lazy { FloatingMic(this, ::tap, ::cancel) }
     private val connected get() = live === this
     private var foreground = false
@@ -122,7 +132,7 @@ class DictationService : AccessibilityService() {
 
     override fun onCreateInputMethod(): InputMethod = object : InputMethod(this) {
         override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
-            enterField()
+            enterField(restarting)
         }
         override fun onFinishInput() { leaveField() }
         override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int,
@@ -137,14 +147,23 @@ class DictationService : AccessibilityService() {
         }
     }
 
-    private fun enterField() {
+    private fun enterField(restarting: Boolean = false) {
         if (!connected) return
+        val ime = inputMethod ?: return leaveField()
+        val info = ime.currentInputEditorInfo ?: return leaveField()
+        if (!unlocked() || !acceptsDictation(info,packageName)) return leaveField()
+        val connection = ime.currentInputConnection ?: return leaveField()
+        val previous = editor
+        if (restarting && previous != null && previous.packageName == info.packageName &&
+            previous.fieldId == info.fieldId && previous.fieldName == info.fieldName &&
+            previous.inputType == info.inputType && previous.initialSelStart == info.initialSelStart &&
+            previous.initialSelEnd == info.initialSelEnd) {
+            editor = info
+            target.restart { text -> connection.commitText(text,1,null) }
+            return
+        }
         leaveField()
-        val ime = inputMethod ?: return
-        val info = ime.currentInputEditorInfo ?: return
-        if (!unlocked() || !acceptsDictation(info,packageName)) return
-        val connection = ime.currentInputConnection ?: return
-        // Never look up a new destination once a recording has started.
+        editor = info
         target.focus { text -> connection.commitText(text,1,null) }
         bubble.show()
         if (capture != null) {
@@ -154,6 +173,7 @@ class DictationService : AccessibilityService() {
     }
 
     private fun leaveField() {
+        editor = null
         target.focus(null)
         if (!connected) return
         if (capture?.stopped == false) cancel()
@@ -161,19 +181,23 @@ class DictationService : AccessibilityService() {
     }
 
     private fun notice(text: String) = Toast.makeText(this,text,Toast.LENGTH_SHORT).show()
+    private fun problem(text: String) {
+        Sounds.problem(this)
+        notice(text)
+    }
 
     private fun tap() {
         if (!unlocked()) return leaveField()
         capture?.let {
-            it.stopped = true
+            it.stop()
             bubble.finishing()
             return
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            return notice("Open Diktant and allow microphone access.")
+            return problem("Open Diktant and allow microphone access.")
         }
         if (!target.begin()) return
-        val current = Capture()
+        val current = Sounds.begin(this) ?: return target.cancel()
         capture = current
         bubble.recording()
         // Queue warm-up before the first phrase. Capture starts immediately, even cold.
@@ -187,7 +211,7 @@ class DictationService : AccessibilityService() {
             var error = "Microphone unavailable. Check microphone access."
             try {
                 Take(recognition).use { take ->
-                    current.read(take, {}, { rms ->
+                    current.read(take, { active { current.opened() } }, { rms ->
                         val frames = current.count
                         active {
                             if (!current.stopped) {
@@ -198,35 +222,34 @@ class DictationService : AccessibilityService() {
                         }
                     })
                     if (current.cancelled) return@execute
-                    current.stopped = true
-                    active { bubble.finishing() }
+                    active { current.stop(); bubble.finishing() }
                     error = "Speech model unavailable. Open Diktant to retry."
                     if (!recognition.configured) loaded.get()
                     error = "Couldn’t transcribe. Please try again."
-                    val draft = take.finish()
+                    val draft = current.finish(take)
                     active {
                         capture = null
                         bubble.idle()
-                        if (draft.audio != null && draft.text.isBlank()) {
+                        if (draft.retryAzure && draft.text.isBlank()) {
                             target.cancel()
                             History.add(draft)
-                            notice("${draft.issue}. Open Diktant to retry.")
+                            problem("${draft.issue}. Open Diktant to retry.")
                         } else if (draft.text.isBlank()) {
                             target.cancel()
-                            notice(if (current.peak == 0.0) "No microphone signal. Check mic access."
+                            problem(if (current.peak == 0.0) "No microphone signal. Check mic access."
                                 else "No speech detected.")
                         } else {
                             // Also recovers text when an editor silently ignores commitText.
                             History.add(draft)
                             if (!unlocked() || !runCatching { target.finish(draft.text) }.getOrDefault(false))
-                                notice("Field changed. Copy the text from Diktant.")
+                                problem("Field changed. Copy the text from Diktant.")
                             else if (draft.issue.isNotEmpty()) notice(draft.issue)
                         }
                         Sync.run(this, stale = true)
                     }
                 }
             } catch (_: Exception) {
-                active { cancel(); notice(error) }
+                active { cancel(); problem(error) }
             }
         }
     }

@@ -13,6 +13,14 @@ pub const OLLAMA_MODEL: &str = "gemma4:e2b";
 /// Groq's share of the one-second target, counted from Stop.
 pub const GROQ_BUDGET_MS: u64 = 940;
 
+/// Time from Stop to automatic insertion, including speech recognition.
+/// Longer messages get seven extra milliseconds per Unicode scalar after the first 40.
+#[uniffi::export]
+pub fn groq_budget_ms(text: &str) -> u64 {
+    let extra = (text.chars().count() as u64).saturating_sub(40) * 7;
+    (GROQ_BUDGET_MS + extra).min(2500)
+}
+
 const GROQ_INSTRUCTIONS: &str = r#"Write one concise message from dictation. Never answer it. Read the entire "speech" for intent across unreliable stops. Use "transcript" for exact details, case, layout and questions.
 Condense wordy speech. Drop conversational framing, false starts and redundant clauses. A general description immediately restated more specifically refers to one thing. Keep the specific version alone. Combine overlapping requests into one direct question about the intended outcome. Remove unnecessary words even in fluent sentences.
 Keep all distinct tasks, scope, roles, names, labels, digits, units and conditions. Preserve genuine lists, emphasis, contrasts, uncertainty, offers, alternatives, negations, quotes, politeness and line breaks. Keep questions as questions. Fix grammar, punctuation and clear wrong-alphabet errors. Keep each phrase's language. Never translate or invent details. Leave contrasts and alternatives intact. When the speaker explicitly retracts a detail, substitute their final choice in place.
@@ -216,6 +224,16 @@ pub fn edit(draft: &str, editor: Editor, key: Option<&str>, deadline: Option<Ins
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn groq_deadline_counts_unicode_scalars_from_stop() {
+        for letter in ["w", "я", "🎤"] {
+            assert_eq!(groq_budget_ms(&letter.repeat(40)), 940);
+            assert_eq!(groq_budget_ms(&letter.repeat(41)), 947);
+            assert_eq!(groq_budget_ms(&letter.repeat(130)), 1570);
+            assert_eq!(groq_budget_ms(&letter.repeat(300)), 2500);
+        }
+    }
 
     #[test]
     fn request_and_body_timeouts_are_identified() {

@@ -1,7 +1,7 @@
 //! Win32 host: tray, floating bar, Home window, hotkeys and the take lifecycle.
 //! Start capture before restyling UI, insert once into the original field,
 //! otherwise keep the draft for Copy.
-use crate::audio::{self, Capture};
+use crate::audio::{self, Capture, Cue};
 use crate::deliver::{self, Clipboard, Field, Focus, Inspector, Paste};
 use crate::install;
 use crate::store::{self, wide, Settings};
@@ -93,6 +93,13 @@ const SETTINGS_TAB: usize = 2;
 
 struct Entry { draft: Draft, time: String, stamp: String, inserted: bool, issue: String }
 
+/// Only the newest dictation keeps its recording.
+fn remember(history: &mut Vec<Entry>, entry: Entry) {
+    for e in history.iter_mut() { e.draft.audio = None; }
+    history.insert(0, entry);
+    history.truncate(40);
+}
+
 struct FailedAudio { pcm: Arc<[i16]>, reason: &'static str }
 
 enum Failure { Message(String), Azure(FailedAudio) }
@@ -117,6 +124,8 @@ enum Event {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Stage { Loading, NoModel, NeedsSetup, Idle, Starting, Recording, Processing }
 
+enum BarPress { Pressed(POINT), Moving(ui::DockPreview) }
+
 #[derive(Default)]
 struct Shared { stop: AtomicBool, discard: AtomicBool, stopped_at: Mutex<Option<Instant>>, level: AtomicU32, frames: AtomicUsize }
 
@@ -129,6 +138,7 @@ struct Take {
     final_rx: Option<Receiver<Option<Field>>>,
     final_result: Option<Option<Field>>,
     changed: bool,
+    touched: bool,
     pressed: Option<(Instant, u16)>,
     draft: Option<Draft>,
     deadline: Instant,
@@ -155,12 +165,11 @@ pub struct App {
     ui: Ui, main: HWND, bar: HWND, tx: Sender<Event>, rx: Receiver<Event>, e: Edits, v: ViewState, tab: usize,
     recorder: Sender<RecordCommand>,
     settings: Settings, model: Option<Arc<Offline>>, stage: Stage, take: Option<Take>,
-    failed_audio: Option<FailedAudio>,
+    failed_audio: Option<FailedAudio>, playback: Option<audio::Playback>,
     inspector: Inspector, clipboard: Clipboard, history: Vec<Entry>,
     hotkey: Option<String>, esc: bool, chord: Chord,
     view: BarView, levels: VecDeque<f32>, notice_until: Option<Instant>, tick: u32, reveal: f32, hover: bool,
-    /// Where the left button went down on the capsule, and whether it became a drag.
-    bar_press: Option<(POINT, bool)>,
+    bar_press: Option<BarPress>,
     model_cancel: Option<Arc<AtomicBool>>, model_progress: Option<(u64, u64)>, model_error: String,
     update: Option<Update>, update_note: String, update_cancel: Option<Arc<AtomicBool>>, update_file: Option<PathBuf>,
     apply_when_idle: bool, sync: Option<String>, login: Option<Arc<GoogleLogin>>, account: Option<Arc<GoogleAccount>>,
@@ -252,7 +261,7 @@ pub fn run(start_hidden: bool) -> i32 {
         };
         let mut app = App {
             clipboard: Clipboard::new(main), inspector: Inspector::new(), ui, main, bar, tx, rx, e, v, tab: 0, settings, recorder,
-            model: None, stage: Stage::Loading, take: None, failed_audio: None, history: Vec::new(), hotkey: None, esc: false, chord: Chord::default(),
+            model: None, stage: Stage::Loading, take: None, failed_audio: None, playback: None, history: Vec::new(), hotkey: None, esc: false, chord: Chord::default(),
             view: BarView::Hidden, levels: VecDeque::from(vec![0.0; 23]), notice_until: None, tick: 0, reveal: 0.0, hover: false, bar_press: None,
             model_cancel: None, model_progress: None, model_error: String::new(), update: None, update_note: String::new(),
             update_cancel: None, update_file: None, apply_when_idle: false, sync: store::load_sync(),
@@ -354,7 +363,7 @@ fn edits(ui: &Ui, p: HWND) -> Edits {
     }
 }
 
-enum After { Menu(i32, i32), SignOut, ResetHelp, Exit }
+enum After { Menu(i32, i32), SaveAudio(Arc<[i16]>, String), SignOut, ResetHelp, Exit }
 
 impl App {
     fn select_tab(&mut self, i: usize) {
@@ -474,6 +483,8 @@ impl App {
     fn begin(&mut self, retry: bool) {
         if self.stage != Stage::Idle || self.take.is_some() { return; }
         let origin = if retry { None } else { deliver::focus() };
+        // Forget keys pressed before this dictation.
+        deliver::touched(0);
         let shared = Arc::new(Shared::default());
         let input = if retry {
             let Some(audio) = self.failed_audio.as_ref().filter(|_| self.settings.use_azure) else { return };
@@ -487,11 +498,13 @@ impl App {
         // Wake the prepared recorder before looking up credentials or updating the UI.
         if self.recorder.send(RecordCommand::Start(input, shared.clone(), self.settings.clone())).is_err() {
             self.recorder = recorder(self.tx.clone(), self.settings.device.clone());
+            self.cue(Cue::Problem);
             return self.notice("Couldn’t start recording. Try again.");
         }
+        self.playback = None;
         self.take = Some(Take {
             initial: self.inspector.inspect(origin), shared, retry, origin, initial_result: None, final_rx: None, final_result: None,
-            changed: false, pressed: None, draft: None, deadline: Instant::now(), clipboard_deadline: None,
+            changed: false, touched: false, pressed: None, draft: None, deadline: Instant::now(), clipboard_deadline: None,
         });
         self.set_stage(if retry { Stage::Processing } else { Stage::Starting });
         if !retry { unsafe { SetTimer(self.main, T_POLL, 20, None); } }
@@ -503,6 +516,7 @@ impl App {
             if at.is_none() { *at = Some(Instant::now()); }
             t.shared.stop.store(true, Ordering::Relaxed);
         }
+        if self.stage == Stage::Recording { self.cue(Cue::Stop); }
         if matches!(self.stage, Stage::Starting | Stage::Recording) {
             if let Some(t) = &mut self.take { t.pressed = None; }
             self.set_stage(Stage::Processing);
@@ -519,6 +533,7 @@ impl App {
     }
 
     fn set_stage(&mut self, s: Stage) {
+        if self.stage != s { self.cancel_bar_press(); }
         self.stage = s;
         let active = matches!(s, Stage::Starting | Stage::Recording | Stage::Processing);
         self.cancel_key(active);
@@ -533,7 +548,9 @@ impl App {
                 if start.elapsed() >= Duration::from_millis(360) { self.request_stop(); return; }
             }
         }
+        let shortcut = KEYS.iter().find(|k| Some(k.0) == self.hotkey.as_deref()).map_or(0, |k| k.2 as u16);
         let t = self.take.as_mut().unwrap();
+        t.touched |= deliver::touched(shortcut);
         if t.origin.is_some() && t.origin != deliver::focus() { t.changed = true; }
         if t.initial_result.is_none() {
             match t.initial.try_recv() { Ok(r) => t.initial_result = Some(r), Err(TryRecvError::Disconnected) => t.initial_result = Some(None), _ => {} }
@@ -560,9 +577,7 @@ impl App {
             if now < t.deadline { return; }
             return self.undelivered("Editor check timed out");
         };
-        let Some(target) = initial else { return self.undelivered("Could not verify the input at recording start") };
-        let Some(fin) = fin else { return self.undelivered("Could not verify the input before paste") };
-        if target != fin { return self.undelivered("Editor changed"); }
+        let target = match deliver::destination(initial, fin, t.touched) { Ok(field) => field, Err(reason) => return self.undelivered(reason) };
         match self.clipboard.insert(&target, &draft.text) {
             Paste::Sent => {
                 unsafe { SetTimer(self.main, T_RESTORE, 600, None); }
@@ -580,7 +595,16 @@ impl App {
 
     fn undelivered(&mut self, reason: &str) {
         let issue = format!("Not inserted · {reason}");
-        self.done("Not inserted · Copy from Home", Some(issue));
+        self.fail("Not inserted · Copy from Home", Some(issue));
+    }
+
+    fn fail(&mut self, message: &str, issue: Option<String>) {
+        self.cue(Cue::Problem);
+        self.done(message, issue);
+    }
+
+    fn cue(&self, cue: Cue) {
+        if self.settings.sounds { audio::play_cue(cue); }
     }
 
     fn done(&mut self, message: &str, issue: Option<String>) {
@@ -592,8 +616,9 @@ impl App {
                     if inserted { d.pasted = Some(Instant::now()); }
                     let issue = [issue.unwrap_or_default(), d.note.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
                     let (time, stamp) = now_label();
-                    self.history.insert(0, Entry { draft: d, time, stamp, inserted, issue });
-                    self.history.truncate(40);
+                    // An open row menu would now point at the wrong dictation.
+                    self.close_popup();
+                    remember(&mut self.history, Entry { draft: d, time, stamp, inserted, issue });
                 }
             }
         }
@@ -630,6 +655,7 @@ impl App {
             }
             Event::Opened => {
                 if self.stage == Stage::Starting && !self.take.as_ref().is_some_and(|t| t.shared.stop.load(Ordering::Relaxed)) {
+                    self.cue(Cue::Start);
                     self.set_stage(Stage::Recording);
                 }
             }
@@ -651,12 +677,12 @@ impl App {
                         self.poll();
                     }
                     Ok(None) => self.done("Cancelled", None),
-                    Err(Failure::Message(e)) => self.done(&e, None),
+                    Err(Failure::Message(e)) => self.fail(&e, None),
                     Err(Failure::Azure(audio)) => {
                         let message = format!("{} · Retry from Home", audio.reason);
                         self.v.scroll[pages::HOME_AREA as usize] = 0.0;
                         self.failed_audio = Some(audio);
-                        self.done(&message, None);
+                        self.fail(&message, None);
                     }
                 }
             }
@@ -1167,6 +1193,14 @@ impl App {
         self.flash(if ok { "Copied" } else { "Clipboard busy" });
     }
 
+    fn play(&mut self, pcm: &[i16]) {
+        // The microphone would pick it up.
+        if self.active() { return self.flash("Finish dictating first"); }
+        self.playback = None;
+        self.playback = audio::Playback::start(pcm);
+        if self.playback.is_none() { self.flash("Couldn’t play recording"); }
+    }
+
     fn add_phrase(&mut self) {
         let heard = ui::get_text(self.e.heard).trim().to_string();
         let written = ui::get_text(self.e.written).trim().to_string();
@@ -1275,12 +1309,17 @@ impl App {
                 }
                 self.save_settings();
             }
-            Act::More(row) => match i {
-                0 => if let Some(t) = self.history.get(row).map(|e| e.draft.original.clone()) { self.copy_text(&t); },
-                2 => { if row < self.history.len() { self.history.remove(row); } self.relayout(); }
-                _ => {}
-            },
-            Act::ClearAll => { self.history.clear(); self.v.scroll = [0.0; 3]; self.relayout(); }
+            Act::More(row) => {
+                let entry = self.history.get(row)?;
+                match (i, entry.draft.audio.clone()) {
+                    (0, _) => { let t = entry.draft.original.clone(); self.copy_text(&t); }
+                    (1, Some(pcm)) => self.play(&pcm),
+                    (2, Some(pcm)) => return Some(After::SaveAudio(pcm, entry.stamp.clone())),
+                    (4, Some(_)) | (2, None) => { self.playback = None; self.history.remove(row); self.relayout(); }
+                    _ => {}
+                }
+            }
+            Act::ClearAll => { self.playback = None; self.history.clear(); self.v.scroll = [0.0; 3]; self.relayout(); }
             _ => {}
         }
         None
@@ -1488,52 +1527,67 @@ impl App {
         };
         let animate = matches!(view, BarView::Recording { .. } | BarView::Pulse { .. } | BarView::Loading { .. });
         unsafe { if animate { SetTimer(self.main, T_ANIM, 45, None); } else { KillTimer(self.main, T_ANIM); } }
-        if view == BarView::Hidden { unsafe { ShowWindow(self.bar, SW_HIDE); } self.view = view; return; }
-        unsafe {
-            let mut edge = Edge::parse(&self.settings.dock);
-            let dragged = matches!(self.bar_press, Some((_, true)));
-            let (w, h, x, y);
-            if dragged {
-                // Follow the pointer, already turned the way it will land.
-                let mut p = POINT { x: 0, y: 0 };
-                GetCursorPos(&mut p);
-                edge = Edge::nearest(&work_area(Some((p.x, p.y))), p.x, p.y);
-                (w, h) = ui::bar_size(&self.ui, &view, edge);
-                (x, y) = (p.x - w / 2, p.y - h / 2);
-            } else {
-                (w, h) = ui::bar_size(&self.ui, &view, edge);
-                (x, y) = edge.place(&work_area(self.settings.dock_screen), w, h);
-            }
-            let reveal = if view == BarView::Idle { self.reveal } else { 0.0 };
-            ui::present_bar(self.bar, &self.ui, &view, edge, reveal, x, y);
-            SetWindowPos(self.bar, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        }
         self.view = view;
+        if self.view == BarView::Hidden {
+            self.cancel_bar_press();
+            unsafe { ShowWindow(self.bar, SW_HIDE); }
+            return;
+        }
+        // Hover and recording timers must not paint over the drag badge.
+        if matches!(self.bar_press, Some(BarPress::Moving(_))) { return; }
+        let edge = Edge::parse(&self.settings.dock);
+        let (work, scale) = bar_monitor(self.settings.dock_screen);
+        let ui = Ui { scale, hinst: self.ui.hinst };
+        let (w, h) = ui::bar_size(&ui, &self.view, edge);
+        let (x, y) = edge.place(&work, w, h);
+        let reveal = if self.view == BarView::Idle { self.reveal } else { 0.0 };
+        ui::present_bar(self.bar, &ui, &self.view, edge, reveal, x, y);
+        unsafe { SetWindowPos(self.bar, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW); }
     }
 
     fn bar_moved(&mut self) {
-        let Some((from, dragged)) = self.bar_press else { return };
+        if self.bar_press.is_none() { return; }
         let mut p = POINT { x: 0, y: 0 };
-        unsafe { GetCursorPos(&mut p); }
-        if !dragged && (p.x - from.x).abs() + (p.y - from.y).abs() <= self.ui.s(5) { return; }
-        self.bar_press = Some((from, true));
-        self.place_bar();
+        if unsafe { GetCursorPos(&mut p) } == 0 { return; }
+        let (work, scale) = bar_monitor(Some((p.x, p.y)));
+        if let Some(BarPress::Pressed(from)) = self.bar_press {
+            if (p.x - from.x).abs() + (p.y - from.y).abs() <= (5.0 * scale).round() as i32 { return; }
+            self.bar_press = Some(BarPress::Moving(ui::DockPreview::new(&self.ui)));
+            self.cancel_key(true);
+        }
+        if let Some(BarPress::Moving(preview)) = &mut self.bar_press {
+            preview.show(self.bar, &work, p, scale);
+        }
+    }
+
+    fn cancel_bar_press(&mut self) {
+        if self.bar_press.take().is_none() { return; }
+        self.cancel_key(self.active());
+        self.hover = false;
+        self.reveal = 0.0;
+        unsafe { if GetCapture() == self.bar { ReleaseCapture(); } }
     }
 
     /// Ends a press on the capsule. Returns true for a click, false after a drag.
-    fn bar_released(&mut self, drop: bool) -> bool {
-        let Some((_, dragged)) = self.bar_press.take() else { return false };
-        if !dragged { return drop; }
-        if drop {
-            let mut p = POINT { x: 0, y: 0 };
-            unsafe { GetCursorPos(&mut p); }
-            self.settings.dock = Edge::nearest(&work_area(Some((p.x, p.y))), p.x, p.y).name().into();
-            self.settings.dock_screen = Some((p.x, p.y));
-            self.settings.save();
+    fn bar_released(&mut self, commit: bool) -> bool {
+        match self.bar_press.take() {
+            None => return false,
+            Some(BarPress::Pressed(_)) => return commit,
+            Some(BarPress::Moving(_)) => self.cancel_key(self.active()),
         }
-        // The capsule left the pointer behind. A new move over it expands it again.
+        if commit {
+            let mut p = POINT { x: 0, y: 0 };
+            if unsafe { GetCursorPos(&mut p) } != 0 {
+                let at = Some((p.x, p.y));
+                self.settings.dock = Edge::nearest(&bar_monitor(at).0, p.x, p.y).name().into();
+                self.settings.dock_screen = at;
+                self.settings.save();
+            }
+        }
+        // Land in the idle shape without flashing the expanded microphone.
         self.hover = false;
-        unsafe { SetTimer(self.main, T_HOVER, 15, None); }
+        self.reveal = 0.0;
+        unsafe { KillTimer(self.main, T_HOVER); }
         self.place_bar();
         false
     }
@@ -1555,11 +1609,15 @@ impl App {
             Act::CopySuggestion(i) => if let Some(t) = self.history.get(i).and_then(|e| e.draft.suggestion()).map(str::to_owned) {
                 self.copy_text(&t);
             },
-            Act::More(_) => self.open_popup(act, true, vec![
-                MenuItem { text: "Copy original".into(), icon: Icon::Copy, current: false },
-                MenuItem { text: String::new(), icon: Icon::None, current: false },
-                MenuItem { text: "Delete dictation".into(), icon: Icon::Trash, current: false },
-            ]),
+            Act::More(row) => {
+                let item = |text: &str, icon| MenuItem { text: text.into(), icon, current: false };
+                let mut entries = vec![item("Copy original", Icon::Copy)];
+                if self.history.get(row).is_some_and(|e| e.draft.audio.is_some()) {
+                    entries.extend([item("Play recording", Icon::Play), item("Save recording…", Icon::Save)]);
+                }
+                entries.extend([item("", Icon::None), item("Delete dictation", Icon::Trash)]);
+                self.open_popup(act, true, entries);
+            }
             Act::Add => self.add_phrase(),
             Act::Remove(i) => self.remove_term(i),
             Act::Combo(c) => {
@@ -1575,6 +1633,11 @@ impl App {
                 self.open_popup(act, false, entries);
             }
             Act::Switch(Flag::Bar) => { self.settings.bar = !self.settings.bar; self.save_settings(); }
+            Act::Switch(Flag::Sounds) => {
+                self.settings.sounds = !self.settings.sounds;
+                self.cue(Cue::Start);
+                self.save_settings();
+            }
             Act::Switch(Flag::Updates) => { self.settings.check_updates = !self.settings.check_updates; self.save_settings(); }
             Act::Switch(Flag::Startup) => { let on = !self.v.startup; if install::set_startup(on) { self.v.startup = on; } self.relayout(); }
             Act::SaveKey(Key::Azure) => {
@@ -1739,7 +1802,15 @@ impl App {
                 Ok(Some(0))
             }
             WM_HOTKEY => {
-                match wp as i32 { HK_MAIN => self.hotkey_pressed(), HK_CANCEL => self.cancel(), _ => {} }
+                match wp as i32 {
+                    HK_MAIN => self.hotkey_pressed(),
+                    HK_CANCEL if matches!(self.bar_press, Some(BarPress::Moving(_))) => {
+                        self.cancel_bar_press();
+                        self.place_bar();
+                    }
+                    HK_CANCEL => self.cancel(),
+                    _ => {}
+                }
                 Ok(Some(0))
             }
             WM_DEVICECHANGE => {
@@ -1900,9 +1971,36 @@ fn show_menu(x: i32, y: i32) {
     }
 }
 
+/// Asks where to save a WAV file. Returns None when cancelled.
+fn ask_wav_path(name: &str) -> Option<PathBuf> {
+    use windows_sys::Win32::UI::Controls::Dialogs::*;
+    let mut path = [0u16; 1024];
+    copy_wide(&mut path, name);
+    let (filter, extension) = (wide("WAV audio\0*.wav\0"), wide("wav"));
+    unsafe {
+        let mut o: OPENFILENAMEW = std::mem::zeroed();
+        o.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+        o.hwndOwner = MAIN_HWND.load(Ordering::Relaxed) as HWND;
+        o.lpstrFilter = filter.as_ptr();
+        o.lpstrFile = path.as_mut_ptr();
+        o.nMaxFile = path.len() as u32;
+        o.lpstrDefExt = extension.as_ptr();
+        o.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
+        if GetSaveFileNameW(&mut o) == 0 { return None; }
+    }
+    let n = path.iter().position(|&c| c == 0)?;
+    Some(String::from_utf16_lossy(&path[..n]).into())
+}
+
 fn after(a: After) {
     match a {
         After::Menu(x, y) => show_menu(x, y),
+        After::SaveAudio(pcm, stamp) => if let Some(path) = ask_wav_path(&format!("Diktant-{}.wav", stamp.replace(['T', ':'], "-"))) {
+            let mut wav = Vec::new();
+            session::append_wav(&mut wav, &pcm);
+            let ok = std::fs::write(path, wav).is_ok();
+            with_app(|app| app.flash(if ok { "Recording saved" } else { "Couldn’t save recording" }));
+        },
         After::SignOut => unsafe {
             let msg = "Sign out of Google Drive sync? This removes the sync key from this PC. Make sure another device can approve you before signing out. Your local settings stay here.";
             if MessageBoxW(MAIN_HWND.load(Ordering::Relaxed) as HWND, wide(msg).as_ptr(), wide("Sign out of Diktant?").as_ptr(), MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) == IDYES {
@@ -1989,8 +2087,9 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
     DefWindowProcW(hwnd, msg, wp, lp)
 }
 
-/// Usable desktop of the monitor nearest to a point, or of the primary one.
-fn work_area(at: Option<(i32, i32)>) -> RECT {
+/// The capsule can be on a different monitor from the main window.
+fn bar_monitor(at: Option<(i32, i32)>) -> (RECT, f32) {
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     unsafe {
         let monitor = match at {
             Some((x, y)) => MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST),
@@ -1999,7 +2098,9 @@ fn work_area(at: Option<(i32, i32)>) -> RECT {
         let mut info: MONITORINFO = std::mem::zeroed();
         info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
         GetMonitorInfoW(monitor, &mut info);
-        info.rcWork
+        let (mut dx, mut dy) = (96, 96);
+        if GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) != 0 { dx = GetDpiForSystem(); }
+        (info.rcWork, dx as f32 / 96.0)
     }
 }
 
@@ -2023,7 +2124,7 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_LBUTTONDOWN => {
             let mut p = POINT { x: 0, y: 0 };
             GetCursorPos(&mut p);
-            with_app(|app| app.bar_press = Some((p, false)));
+            with_app(|app| app.bar_press = Some(BarPress::Pressed(p)));
             SetCapture(hwnd);
             return 0;
         }
@@ -2083,6 +2184,9 @@ fn recorder(tx: Sender<Event>, device: String) -> Sender<RecordCommand> {
     });
     commands
 }
+
+/// A working microphone delivers its first buffer well within this. Reopen one that stays silent.
+const NO_AUDIO: Duration = Duration::from_millis(300);
 
 enum Source { Mic(Capture), Replay { pcm: Vec<i16>, pos: usize, started: Instant } }
 
@@ -2144,9 +2248,12 @@ fn record(mode: Input, take: &Shared, input: &mut Option<Source>, settings: Sett
         if take.discard.load(Ordering::Relaxed) { return Ok(None); }
         let seconds = pcm.len() as f64 / diktant_core::asr::RATE as f64;
         let recognizing = Instant::now();
-        let text = recognize(azure, &pcm).map_err(|reason| Failure::Azure(FailedAudio { pcm, reason }))?;
+        let text = match recognize(azure, &pcm) {
+            Ok(text) => text,
+            Err(reason) => return Err(Failure::Azure(FailedAudio { pcm, reason })),
+        };
         if take.discard.load(Ordering::Relaxed) { return Ok(None); }
-        let transcript = Transcript { text, seconds, recognition: "Azure MAI 2.5 Clean", stopped, recognizing };
+        let transcript = Transcript { text, audio: pcm, seconds, recognition: "Azure MAI 2.5 Clean", stopped, recognizing };
         Ok(Some(cleanup::finish(transcript, settings, tx)))
     };
     if let Input::Retry(pcm) = mode {
@@ -2155,13 +2262,12 @@ fn record(mode: Input, take: &Shared, input: &mut Option<Source>, settings: Sett
     let mut source = match input.take().and_then(|s| s.start().ok()) {
         Some(started) => started,
         None => {
-            // Retry once after a failed preparation, sleep or a default-device change.
+            // Retry once after a failed preparation, sleep or a change of default device or effects.
             let fresh = Source::prepare(&settings.device)?;
             if take.stop.load(Ordering::Relaxed) { *input = Some(fresh); return Ok(None); }
             fresh.start()?
         }
     };
-    post(tx, Event::Opened);
     let mut local = if let Input::Offline(model) = mode { Some(model.session()) } else { None };
     let azure = if local.is_none() { settings.azure() } else { None };
     if let Some(client) = &azure { client.warm_up(); }
@@ -2175,10 +2281,8 @@ fn record(mode: Input, take: &Shared, input: &mut Option<Source>, settings: Sett
         let mut used = 0;
         while pending.len() - used >= FRAME && count < LIMIT {
             let frame = &pending[used..used + FRAME];
-            let l = if let Some(s) = &mut local { s.add(frame) } else {
-                audio.extend_from_slice(frame);
-                session::level(frame)
-            };
+            audio.extend_from_slice(frame);
+            let l = if let Some(s) = &mut local { s.add(frame) } else { session::level(frame) };
             take.level.store(l.to_bits(), Ordering::Relaxed);
             used += FRAME;
             count += 1;
@@ -2187,21 +2291,39 @@ fn record(mode: Input, take: &Shared, input: &mut Option<Source>, settings: Sett
         take.frames.store(count, Ordering::Relaxed);
         count
     };
+    let mut started = Instant::now();
+    let (mut arrived, mut reopened) = (false, false);
     while !take.stop.load(Ordering::Relaxed) {
-        if feed(source.read()?, false) >= LIMIT { break; }
+        let pcm = source.read()?;
+        if !arrived && !pcm.is_empty() {
+            // Only real audio means Diktant is listening. A started microphone can still be silent.
+            arrived = true;
+            post(tx, Event::Opened);
+        }
+        if !arrived && started.elapsed() >= NO_AUDIO {
+            // A second silent handle must not leave the capsule stuck on Starting.
+            if reopened || take.stop.load(Ordering::Relaxed) { break; }
+            drop(source);
+            source = Source::prepare(&settings.device)?.start()?;
+            started = Instant::now();
+            reopened = true;
+            continue;
+        }
+        if feed(pcm, false) >= LIMIT { break; }
     }
     feed(source.stop(input)?, true);
     let stopped = take.stopped_at.lock().unwrap().unwrap_or_else(Instant::now);
     if take.discard.load(Ordering::Relaxed) { return Ok(None); }
+    if reopened && audio.is_empty() { return Err(audio::MIC_ERROR.to_string().into()); }
+    if !session::has_speech(&audio) || (settings.sounds && audio::only_cue(&audio)) { return Err("No speech detected".to_string().into()); }
     if let Some(local) = local {
         let recognizing = Instant::now();
         let t = local.finish().map_err(|_| "Couldn’t transcribe. Try again.".to_string())?;
         if take.discard.load(Ordering::Relaxed) { return Ok(None); }
         if t.text.trim().is_empty() { return Err("No speech detected".to_string().into()); }
-        let transcript = Transcript { text: t.text, seconds: t.seconds, recognition: settings.recognition_name(), stopped, recognizing };
+        let transcript = Transcript { text: t.text, audio: audio.into(), seconds: t.seconds, recognition: settings.recognition_name(), stopped, recognizing };
         return Ok(Some(cleanup::finish(transcript, settings, tx)));
     }
-    if !session::has_speech(&audio) { return Err("No speech detected".to_string().into()); }
     transcribe(audio.into(), azure, settings, stopped)
 }
 
@@ -2267,6 +2389,22 @@ mod tests {
         assert_eq!(draft.text, "Project готов");
         assert_eq!(draft.recognition, "Azure MAI 2.5 Clean");
         assert_eq!(draft.seconds, 0.24);
+        assert_eq!(draft.audio.as_deref(), Some(&pcm[..]));
+    }
+
+    #[test]
+    fn only_the_latest_dictation_keeps_its_recording() {
+        let mut history = Vec::new();
+        for n in 1..=3 {
+            let pcm = vec![n * 1000; FRAME * 12];
+            let (tx, _rx) = channel();
+            let take = record(Input::Retry(pcm.clone().into()), &Shared::default(), &mut None, Settings::default(), &tx, |_, _| Ok("note".into()));
+            let Ok(Some(draft)) = take else { panic!("expected a draft") };
+            remember(&mut history, Entry { draft, time: String::new(), stamp: n.to_string(), inserted: true, issue: String::new() });
+            assert_eq!(history[0].draft.audio.as_deref(), Some(&pcm[..]));
+            assert!(history[1..].iter().all(|e| e.draft.audio.is_none()));
+        }
+        assert_eq!(history.len(), 3);
     }
 
     #[test]

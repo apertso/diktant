@@ -4,7 +4,7 @@ use crate::{asr::GigaAm, editing, fail, models, session, update, CoreError};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 #[derive(uniffi::Record)]
@@ -91,9 +91,27 @@ pub fn azure_resource_name(value: String) -> String {
     crate::azure::resource_name(&value).unwrap_or_default()
 }
 
+/// Held in memory. Only materialize a WAV when the user requests playback or export.
+#[derive(uniffi::Object)]
+pub struct Recording(Vec<i16>);
+
+#[uniffi::export]
+impl Recording {
+    pub fn wav(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(44 + self.0.len() * 2);
+        session::append_wav(&mut bytes, &self.0);
+        bytes
+    }
+
+    pub fn seconds(&self) -> u32 { (self.0.len() / crate::asr::RATE) as u32 }
+}
+
 /// One take. Feed 20 ms frames of 16 kHz mono PCM16, then finish or cancel.
 #[derive(uniffi::Object)]
-pub struct Dictation { inner: Mutex<Option<session::Session>> }
+pub struct Dictation {
+    inner: Mutex<Option<session::Session>>,
+    recording: OnceLock<Arc<Recording>>,
+}
 
 #[uniffi::export]
 impl Dictation {
@@ -102,8 +120,9 @@ impl Dictation {
     pub fn new(engine: Option<Arc<Engine>>, listener: Option<Arc<dyn TextListener>>) -> Arc<Self> {
         let preview: Option<session::Preview> = listener.map(|l| Box::new(move |t: &str| l.on_text(t.to_string())) as session::Preview);
         let recognize = engine.map(|e| move |pcm: &[i16]| e.transcribe(pcm).map_err(|err| err.to_string()));
-        let session = session::Session::with_recognizer(recognize, preview);
-        Arc::new(Dictation { inner: Mutex::new(Some(session)) })
+        let mut session = session::Session::with_recognizer(recognize, preview);
+        session.keep_recording();
+        Arc::new(Dictation { inner: Mutex::new(Some(session)), recording: OnceLock::new() })
     }
 
     pub fn use_azure(&self, resource: String, key: String) {
@@ -133,9 +152,19 @@ impl Dictation {
 
     pub fn at_limit(&self) -> bool { self.inner.lock().unwrap().as_ref().is_some_and(|s| s.frames() >= session::LIMIT) }
 
-    pub fn finish(&self) -> Result<Transcript, CoreError> {
+    pub fn replay(&self, recording: Arc<Recording>) {
+        if let Some(s) = self.inner.lock().unwrap().as_mut().filter(|s| s.frames() == 0) {
+            for frame in recording.0.chunks(session::FRAME) { s.add(frame); }
+        }
+    }
+
+    pub fn recording(&self) -> Option<Arc<Recording>> { self.recording.get().cloned() }
+
+    pub fn finish(&self, filter_cue: bool) -> Result<Transcript, CoreError> {
         let s = self.inner.lock().unwrap().take().ok_or(CoreError::Cancelled)?;
-        let t = s.finish().map_err(fail)?;
+        let (result, pcm) = s.finish_recorded(filter_cue);
+        if !pcm.is_empty() { let _ = self.recording.set(Arc::new(Recording(pcm))); }
+        let t = result.map_err(fail)?;
         Ok(Transcript { text: t.text, seconds: t.seconds, finish_ms: t.finish_ms, segments: t.segments, recognition_issue: t.recognition_issue })
     }
 
@@ -242,4 +271,48 @@ pub fn check_for_update(platform: String) -> Result<Option<UpdateInfo>, CoreErro
 pub fn download_update(info: UpdateInfo, dest: String, listener: Arc<dyn ProgressListener>, cancel: Arc<CancelToken>) -> Result<(), CoreError> {
     let u = update::Update { version: info.version, build: info.build, notes: info.notes, url: info.url, size: info.size, sha256: info.sha256 };
     update::download(&u, Path::new(&dest), |d, t| listener.on_progress(d, t), &cancel.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::{cue_wav, Cue};
+
+    #[test]
+    fn recordings_survive_finish_and_replay_but_not_cancel() {
+        let take = Dictation::new(None, None);
+        let pcm = vec![1200; session::FRAME * 20];
+        take.add(pcm.clone());
+        assert!(take.recording().is_none());
+        // Even a failed transcription must be available to retry.
+        assert!(take.finish(false).is_err());
+        let recording = take.recording().unwrap();
+        drop(take);
+        let wav = recording.wav();
+        assert_eq!(&wav[..4], b"RIFF");
+        assert_eq!(&wav[24..28], &16000u32.to_le_bytes());
+        assert_eq!(&wav[40..44], &((pcm.len() * 2) as u32).to_le_bytes());
+        assert_eq!(&wav[44..], pcm.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<_>>());
+        let retry = Dictation::new(None, None);
+        retry.replay(recording);
+        assert!(retry.finish(false).is_err());
+        assert_eq!(retry.recording().unwrap().wav(), wav);
+        let cancelled = Dictation::new(None, None);
+        cancelled.add(pcm);
+        cancelled.cancel();
+        assert!(cancelled.finish(false).is_err());
+        assert!(cancelled.recording().is_none());
+    }
+
+    #[test]
+    fn a_start_sound_alone_never_reaches_recognition() {
+        let wav = cue_wav(Cue::Start);
+        let mut pcm = vec![0; session::FRAME * 5];
+        pcm.extend(wav[44..].chunks_exact(2).map(|p| i16::from_le_bytes([p[0], p[1]])));
+        pcm.resize(crate::asr::RATE, 0);
+        let take = Dictation::new(None, None);
+        take.add(pcm);
+        let result = take.finish(true).unwrap();
+        assert_eq!((result.text.as_str(), result.segments), ("", 0));
+    }
 }

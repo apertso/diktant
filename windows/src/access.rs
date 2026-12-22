@@ -37,6 +37,7 @@ fn title(act: Act) -> &'static str {
         Act::Combo(Choice::Speech) => "Speech recognition",
         Act::Combo(Choice::Editor) => "Text cleanup",
         Act::Switch(Flag::Bar) => "Show floating bar",
+        Act::Switch(Flag::Sounds) => "Dictation sounds",
         Act::Switch(Flag::Startup) => "Start with Windows",
         Act::Switch(Flag::Updates) => "Check for updates automatically",
         Act::GetKey(Key::Azure) => "Get Azure API key",

@@ -22,6 +22,8 @@ pub struct Settings {
     /// "raw", "ollama" or "groq". Diktant defaults to raw dictation.
     pub editor: String,
     pub bar: bool,
+    /// Signals when Diktant starts and stops listening, and when a dictation fails. Never synced.
+    pub sounds: bool,
     /// Edge the capsule is docked to and a point on its monitor. Never synced.
     pub dock: String,
     pub dock_screen: Option<(i32, i32)>,
@@ -34,7 +36,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            shortcut: "Ctrl + Win".into(), device: "System default".into(), editor: "raw".into(), bar: true,
+            shortcut: "Ctrl + Win".into(), device: "System default".into(), editor: "raw".into(), bar: true, sounds: true,
             dock: "bottom".into(), dock_screen: None,
             use_azure: true, cohere: false, azure_resource: String::new(),
             dictionary: BTreeMap::new(), check_updates: true, relay: String::new(), skipped_build: 0,

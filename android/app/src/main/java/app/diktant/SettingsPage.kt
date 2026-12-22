@@ -74,6 +74,18 @@ internal class SettingsPage(private val a: Activity) {
 
     private fun LinearLayout.note(text: String) = addView(a.label(text, 14, muted).apply { setPadding(dp(6), dp(6), dp(6), dp(8)) })
 
+    private fun LinearLayout.toggle(title: String, on: Boolean, change: (Boolean) -> Unit) {
+        addView(Switch(a).apply {
+            text = title
+            textSize = 16f
+            setTextColor(ink)
+            thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(green, white))
+            setPadding(dp(6), 0, dp(6), 0)
+            isChecked = on
+            setOnCheckedChangeListener { _, enabled -> change(enabled) }
+        }, MATCH_PARENT, dp(52))
+    }
+
     private fun save(block: Recognition.() -> Unit) {
         Recognition(a).block()
         refresh()
@@ -113,7 +125,13 @@ internal class SettingsPage(private val a: Activity) {
                 else if (syncing) note("This choice is synced. Your computers use Ollama.")
             }
         }
-        if (Build.VERSION.SDK_INT >= 33) section("Dictate in other apps") { item("Floating mic", floatingStatus, floating) }
+        section("Dictation") {
+            if (Build.VERSION.SDK_INT >= 33) item("Floating mic", floatingStatus, floating)
+            toggle("Dictation sounds", settings.sounds) {
+                settings.sounds = it
+                if (it) Sounds.cue(uniffi.diktant_core.Cue.START)
+            }
+        }
         section("Sync") {
             item("Google Drive sync", when {
                 Sync.reviewing -> "New device. Tap to review."
@@ -123,15 +141,7 @@ internal class SettingsPage(private val a: Activity) {
             }) { Sync.show(a) }
         }
         section("Updates") {
-            addView(Switch(a).apply {
-                text = "Automatic update checks"
-                textSize = 16f
-                setTextColor(ink)
-                thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(green, white))
-                setPadding(dp(6), 0, dp(6), 0)
-                isChecked = settings.checkUpdates
-                setOnCheckedChangeListener { _, on -> Recognition(a).checkUpdates = on; changed() }
-            }, MATCH_PARENT, dp(52))
+            toggle("Automatic update checks", settings.checkUpdates) { settings.checkUpdates = it; changed() }
             val version = coreVersion()
             item("Check for updates", updateStatus.ifEmpty { "Diktant ${version.version} · Build ${version.build}" }, updates)
         }

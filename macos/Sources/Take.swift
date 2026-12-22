@@ -1,12 +1,13 @@
 import Foundation
 
-/// One recording. The audio is kept until Azure has answered, so a failed request can be sent again.
+/// The core keeps a single copy of each recording for playback, export and Azure retry.
 final class Take: @unchecked Sendable {
     let dictation: Dictation
     let azure: Bool
-    private(set) var audio: [Int16] = []
+    let sounds: Bool
 
-    init(engine: Engine?, azure login: (resource: String, key: String)?) {
+    init(engine: Engine?, azure login: (resource: String, key: String)?, sounds: Bool = false) {
+        self.sounds = sounds
         dictation = Dictation(engine: engine, listener: nil)
         azure = login != nil
         if let login { dictation.useAzure(resource: login.resource, key: login.key) }
@@ -14,16 +15,18 @@ final class Take: @unchecked Sendable {
 
     /// Returns the meter level.
     func add(_ frame: [Int16]) -> Float {
-        if azure { audio.append(contentsOf: frame) }
         return dictation.add(pcm: frame)
     }
 }
 
 /// A recording that Azure did not transcribe. Only the latest one is kept, and only in memory.
 struct FailedAudio {
-    let pcm: [Int16]
+    let audio: Recording
     let reason: String
-    var length: String { String(format: "%d:%02d", pcm.count / 16000 / 60, pcm.count / 16000 % 60) }
+    var length: String {
+        let seconds = audio.seconds()
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
 }
 
 /// One dictation. The original transcript stays available next to any edited text.
@@ -35,16 +38,15 @@ struct Dictated: Identifiable {
     var issue: String
     /// An edit that arrived after the text was inserted.
     var suggestion: String?
-    /// Set only when Azure failed and the offline model transcribed the recording instead.
-    var audio: [Int16]?
+    var audio: Recording?
+    var retryAzure = false
 }
 
 /// Editing and dictionary choices at the moment recording stopped.
 struct Cleanup {
     let editor: String
-    let key: String?
     let dictionary: [String: String]
-    let stopped: Date
+    let stopped: DispatchTime
 
     struct Result {
         let original: String
@@ -56,7 +58,7 @@ struct Cleanup {
         let late: LateEdit?
     }
 
-    /// Runs off the main thread. Groq must answer within 940 ms of Stop, recognition included.
+    /// Runs off the main thread. Recognition counts towards the deadline.
     func run(_ transcript: Transcript) -> Result {
         let original = transcript.text
         let draft = applyDictionary(text: original, dictionary: dictionary)
@@ -66,7 +68,8 @@ struct Cleanup {
         guard editor != "raw", !original.isEmpty else { return result(draft, "") }
         let groq = editor == "groq"
         let edit = LateEdit(self, original, limit: groq ? 3000 : 20000)
-        guard let reply = edit.wait(until: stopped.addingTimeInterval(groq ? 0.94 : 8)) else {
+        let budget = groq ? Int(groqBudgetMs(text: original)) : 8000
+        guard let reply = edit.wait(until: stopped + .milliseconds(budget)) else {
             return result(draft, "Kept draft · edit missed deadline", edit)
         }
         return reply.issue.isEmpty ? result(reply.text, "") : result(draft, "Kept draft · \(reply.issue)")
@@ -75,27 +78,31 @@ struct Cleanup {
 
 /// An edit in progress. After its deadline it can only become a suggestion.
 final class LateEdit: @unchecked Sendable {
-    private let done = DispatchSemaphore(value: 0)
+    private let done = DispatchGroup()
+    private var finished = DispatchTime.distantFuture
     private var reply = EditResult(text: "", issue: "editor unavailable", changed: false)
 
     init(_ cleanup: Cleanup, _ text: String, limit: UInt64) {
+        done.enter()
         DispatchQueue.global(qos: .userInitiated).async {
-            var edited = editText(text: text, editor: cleanup.editor, key: cleanup.key, deadlineMs: limit)
+            let key = cleanup.editor == "groq" ? Keychain.groq()?.key : nil
+            var edited = editText(text: text, editor: cleanup.editor, key: key, deadlineMs: limit)
             edited.text = applyDictionary(text: edited.text, dictionary: cleanup.dictionary)
             self.reply = edited
-            self.done.signal()
+            self.finished = .now()
+            self.done.leave()
         }
     }
 
-    func wait(until deadline: Date) -> EditResult? {
-        done.wait(timeout: .now() + max(0, deadline.timeIntervalSinceNow)) == .success ? reply : nil
+    func wait(until deadline: DispatchTime) -> EditResult? {
+        done.wait(timeout: deadline) == .success && finished <= deadline ? reply : nil
     }
 
     /// Runs block with the text once the edit arrives. Rejected and unchanged edits are dropped.
     func suggest(unless current: String, _ block: @escaping (String) -> Void) {
         DispatchQueue.global(qos: .utility).async {
             self.done.wait()
-            if self.reply.issue.isEmpty, self.reply.text != current { block(self.reply.text) }
+            if self.reply.issue.isEmpty, self.reply.changed, self.reply.text != current { block(self.reply.text) }
         }
     }
 }

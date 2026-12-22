@@ -3,12 +3,13 @@ import ApplicationServices
 import Combine
 import ServiceManagement
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Dock and menu bar app with the same window and capsule as Windows. The take pipeline
 /// also matches: capture → shared core segmentation → Azure or offline recognition →
 /// optional editing → dictionary → paste into the app that was in front at Start.
 final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
-    enum Stage { case idle, recording, processing }
+    enum Stage { case idle, starting, recording, processing }
     enum Model { case loading, missing(UInt64), failed(String), ready }
     enum Tab { case home, dictionary, settings }
 
@@ -33,6 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let keys = HotKeys()
     private let mic = Microphone()
+    private var playback: NSSound?
+    private var signal: NSSound?
     // The delegate lives on the main thread, which the compiler can't see here.
     private let bar = MainActor.assumeIsolated { FloatingBar() }
     private let work = DispatchQueue(label: "diktant.work")
@@ -42,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private var take: Take?
     // Changes with every take, retry and cancellation, so late results are ignored.
     private var turn = 0
-    private var target: NSRunningApplication?
+    private var target: PasteTarget?
     private var started = Date()
     private var pressedAt = Date()
     private var progress = ""
@@ -64,10 +67,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         NSApp.mainMenu = editMenu()
         keys.pressed = { [weak self] in self?.hotKeyDown() }
         keys.released = { [weak self] in self?.hotKeyUp() }
-        keys.cancel = { [weak self] in self?.cancel() }
+        keys.cancel = { [weak self] in
+            guard let self, !MainActor.assumeIsolated({ self.bar.cancelDrag() }) else { return }
+            self.cancel()
+        }
+        bar.dragging = { [weak self] moving in
+            guard let self else { return }
+            self.keys.escapeActive(moving || self.stage != .idle)
+        }
         if !keys.choose(settings.shortcut) { shortcutIssue = "\(settings.shortcut) is in use by another app. Choose another shortcut." }
         bar.spot = settings.barCenter.flatMap { $0.count == 2 ? NSPoint(x: $0[0], y: $0[1]) : nil }
-        bar.edge = settings.barEdge.flatMap(Edge.init)
+        // Old top-edge placements move to the bottom of their saved display.
+        bar.edge = settings.barEdge.map { Edge(rawValue: $0) ?? .bottom }
         bar.clicked = { [weak self] in
             guard let self else { return }
             // A click on a message only closes it.
@@ -230,12 +241,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     /// Hold longer than 360 ms for push-to-talk, as on Windows.
     private func hotKeyUp() {
-        if stage == .recording, Date().timeIntervalSince(started) > 0.36, pressedAt.timeIntervalSince(started) < 0.05 { stop() }
+        if stage == .starting || stage == .recording, Date().timeIntervalSince(started) > 0.36, pressedAt.timeIntervalSince(started) < 0.05 { stop() }
     }
 
     func toggle() {
         switch stage {
-        case .recording: stop()
+        case .starting, .recording: stop()
         case .processing: break
         case .idle:
             if usable { start() } else { showWindow(needsSetup ? .settings : .home) }
@@ -250,87 +261,93 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private func start() {
         Microphone.requestAccess { ok in
             guard self.stage == .idle else { return }
-            guard ok else { return self.notice("Allow microphone access in System Settings → Privacy & Security") }
+            guard ok else { return self.problem("Allow microphone access in System Settings → Privacy & Security") }
             let login = self.azureLogin()
-            guard self.engine != nil || login != nil else { return self.notice("Couldn’t read the Azure key from Keychain") }
-            let front = NSWorkspace.shared.frontmostApplication
-            self.target = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
-            let take = Take(engine: self.engine, azure: login)
+            guard self.engine != nil || login != nil else { return self.problem("Couldn’t read the Azure key from Keychain") }
+            self.stopPlayback()
+            self.signal?.stop()
+            self.target = PasteTarget(shortcut: self.settings.shortcut)
+            let take = Take(engine: self.engine, azure: login, sounds: self.settings.sounds != false)
+            self.started = Date()
             do {
-                try self.mic.start(device: self.settings.microphone) { frame in
+                try self.mic.start(device: self.settings.microphone, failed: { error in
+                    if self.take === take { self.problem(describe(error)) }
+                }) { frame in
                     let level = take.add(frame)
                     let full = take.dictation.atLimit()
                     self.main {
-                        guard self.take === take, self.stage == .recording else { return }
+                        guard self.take === take else { return }
+                        if self.stage == .starting {
+                            self.stage = .recording
+                            if take.sounds { self.cue(.start) }
+                            self.refresh()
+                        }
+                        guard self.stage == .recording else { return }
                         MainActor.assumeIsolated { self.bar.push(level) }
                         if full { self.stop() }
                     }
                 }
-            } catch { return self.notice(describe(error)) }
+            } catch { return self.problem(describe(error)) }
             if self.settings.editor == "groq" { warmGroq() }
             self.take = take
-            self.started = Date()
+            self.flash = ""
             self.keys.escapeActive(true)
-            self.stage = .recording
+            self.stage = .starting
             self.refresh()
+            self.target?.inspect()
         }
     }
 
     func cancel() {
         guard stage != .idle else { return }
-        if stage == .recording, let take { mic.stop({ _ in }) { take.dictation.cancel() } }
+        if stage == .starting || stage == .recording, let take { mic.stop({ _ in }) { take.dictation.cancel() } }
         notice("")
     }
 
-    private func cleanup() -> Cleanup {
-        Cleanup(editor: settings.editor, key: settings.editor == "groq" ? Keychain.groq()?.key : nil,
-                dictionary: settings.dictionary, stopped: Date())
+    private func cleanup(stopped: DispatchTime = .now()) -> Cleanup {
+        Cleanup(editor: settings.editor, dictionary: settings.dictionary, stopped: stopped)
     }
 
     func stop() {
-        guard stage == .recording, let take else { return }
+        guard stage == .starting || stage == .recording, let take else { return }
+        let stopped = DispatchTime.now()
+        let listening = stage == .recording
         stage = .processing
         turn += 1
         let current = turn
-        let job = cleanup()
-        refresh()
+        let job = cleanup(stopped: stopped)
         mic.stop({ frame in _ = take.add(frame) }) {
             self.takes.async {
-                let result = Result { try job.run(take.dictation.finish()) }
+                let result = Result { try job.run(take.dictation.finish(filterCue: take.sounds)) }
                 self.main { if self.turn == current { self.finished(take, result) } }
             }
         }
+        if listening { cue(.stop) }
+        refresh()
     }
 
     private func finished(_ take: Take, _ result: Result<Cleanup.Result, Error>) {
         switch result {
         case .failure(let error):
-            guard take.azure, !take.audio.isEmpty else { return notice("Couldn’t transcribe · \(describe(error))") }
-            keepOnly(FailedAudio(pcm: take.audio, reason: describe(error)))
-            notice("\(describe(error)) · Retry from Home")
+            guard take.azure, let audio = take.dictation.recording() else { return problem("Couldn’t transcribe · \(describe(error))") }
+            failed = FailedAudio(audio: audio, reason: describe(error))
+            problem("\(describe(error)) · Retry from Home")
         case .success(let r):
-            guard !r.text.isEmpty else { return notice("No speech detected") }
-            var entry = Dictated(original: r.original, text: r.text, issue: "")
-            if take.azure, !r.recognition.isEmpty {
-                keepOnly(nil)
-                entry.audio = take.audio
-            }
-            let problem = deliver(r.text)
-            entry.issue = [problem ?? "", r.recognition, r.issue].filter { !$0.isEmpty }.joined(separator: " · ")
+            guard !r.text.isEmpty else { return problem("No speech detected") }
+            var entry = Dictated(original: r.original, text: r.text, issue: "", audio: take.dictation.recording(),
+                                 retryAzure: take.azure && !r.recognition.isEmpty)
+            if entry.retryAzure { failed = nil }
+            let deliveryIssue = deliver(r.text)
+            entry.issue = [deliveryIssue ?? "", r.recognition, r.issue].filter { !$0.isEmpty }.joined(separator: " · ")
             add(entry, r.late)
-            if let problem { notice(target == nil ? "Text ready · Copy it from Home" : "\(problem). Copy it from Home") }
+            if let deliveryIssue { problem(target == nil ? "Text ready · Copy it from Home" : "\(deliveryIssue). Copy it from Home") }
             else if r.late != nil { notice("Draft inserted · Check Home for edits") }
             else { notice(entry.issue.isEmpty ? "" : "Inserted · \(entry.issue)") }
         }
     }
 
-    /// Keeps audio only for the latest recording that Azure missed.
-    private func keepOnly(_ audio: FailedAudio?) {
-        failed = audio
-        for i in history.indices { history[i].audio = nil }
-    }
-
     private func add(_ entry: Dictated, _ late: LateEdit?) {
+        for i in history.indices { history[i].audio = nil; history[i].retryAzure = false }
         history.insert(entry, at: 0)
         if history.count > 40 { history.removeLast() }
         offer(late, for: entry)
@@ -338,9 +355,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     /// Shows a late edit next to the text it belongs to. It never replaces that text.
     private func offer(_ late: LateEdit?, for entry: Dictated) {
-        late?.suggest(unless: entry.text) { text in
+        let (id, original) = (entry.id, entry.text)
+        late?.suggest(unless: original) { text in
             self.main {
-                guard let i = self.history.firstIndex(where: { $0.id == entry.id }), self.history[i].text == entry.text else { return }
+                guard let i = self.history.firstIndex(where: { $0.id == id }), self.history[i].text == original else { return }
                 self.history[i].suggestion = text
                 self.refresh()
             }
@@ -349,7 +367,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     /// Sends the kept recording to Azure again. The result stays on Home, because the text field has moved on.
     func retry(_ entry: Dictated? = nil) {
-        guard stage == .idle, let pcm = entry?.audio ?? failed?.pcm, let login = azureLogin() else { return }
+        let recording: Recording?
+        if let entry { recording = history.first { $0.id == entry.id && $0.retryAzure }?.audio }
+        else { recording = failed?.audio }
+        guard stage == .idle, let recording, let login = azureLogin() else { return }
+        stopPlayback()
         stage = .processing
         retrying = true
         turn += 1
@@ -359,31 +381,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         takes.async {
             let result = Result { () throws -> Cleanup.Result in
                 let take = Take(engine: nil, azure: login)
-                _ = take.add(pcm)
-                return try job.run(take.dictation.finish())
+                take.dictation.replay(recording: recording)
+                return try job.run(take.dictation.finish(filterCue: false))
             }
-            self.main { if self.turn == current { self.retried(entry, pcm, result) } }
+            self.main { if self.turn == current { self.retried(entry, recording, result) } }
         }
     }
 
-    private func retried(_ entry: Dictated?, _ pcm: [Int16], _ result: Result<Cleanup.Result, Error>) {
+    private func retried(_ entry: Dictated?, _ recording: Recording, _ result: Result<Cleanup.Result, Error>) {
         switch result {
         case .failure(let error):
-            if entry == nil { failed = FailedAudio(pcm: pcm, reason: describe(error)) }
-            notice("\(describe(error)) · Recording kept")
+            if entry == nil, failed != nil { failed = FailedAudio(audio: recording, reason: describe(error)) }
+            problem("\(describe(error)) · Recording kept")
         case .success(let r):
-            guard !r.text.isEmpty else { return notice("No speech detected") }
+            guard !r.text.isEmpty else { return problem("No speech detected") }
             if let entry {
                 guard let i = history.firstIndex(where: { $0.id == entry.id }) else { return notice("") }
                 history[i].original = r.original
                 history[i].text = r.text
                 history[i].issue = r.issue
                 history[i].suggestion = nil
-                history[i].audio = nil
+                history[i].retryAzure = false
                 offer(r.late, for: history[i])
             } else {
                 failed = nil
-                add(Dictated(original: r.original, text: r.text, issue: r.issue), r.late)
+                add(Dictated(original: r.original, text: r.text, issue: r.issue, audio: recording), r.late)
             }
             notice("Text ready · Copy it from Home")
         }
@@ -393,9 +415,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// Returns why the text was not inserted.
     private func deliver(_ text: String) -> String? {
         guard let target else { return "Not inserted · No text field at start" }
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier else {
-            return "Not inserted · Focus changed"
-        }
         guard AXIsProcessTrusted() else {
             allowAccessibility()
             return "Not inserted · Accessibility access is off"
@@ -406,6 +425,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             for t in item.types { if let d = item.data(forType: t) { copy.setData(d, forType: t) } }
             return copy
         } ?? []
+        guard target.canPaste() else { return "Not inserted · Couldn’t verify the text field" }
         board.clearContents()
         board.setString(text, forType: .string)
         board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
@@ -439,14 +459,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
-    func remove(_ entry: Dictated) { history.removeAll { $0.id == entry.id }; refresh() }
-    func clearHistory() { history.removeAll(); refresh() }
+    func setSounds(_ enabled: Bool) {
+        set(\.sounds, enabled, sync: false)
+        if enabled, stage == .idle { cue(.start) }
+    }
+
+    private func cue(_ cue: Cue) {
+        guard settings.sounds != false else { return }
+        signal?.stop()
+        signal = NSSound(data: cueWav(cue: cue))
+        signal?.play()
+    }
+
+    private func problem(_ message: String) {
+        cue(.problem)
+        notice(message)
+    }
+
+    private func stopPlayback() {
+        playback?.stop()
+        playback = nil
+    }
+
+    func play(_ id: UUID) {
+        guard stage == .idle, let audio = history.first(where: { $0.id == id })?.audio else { return }
+        stopPlayback()
+        playback = NSSound(data: audio.wav())
+        if playback?.play() != true { notice("Couldn’t play recording") }
+    }
+
+    func saveRecording(_ id: UUID) {
+        guard let entry = history.first(where: { $0.id == id }), let audio = entry.audio else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.wav]
+        let date = DateFormatter()
+        date.locale = Locale(identifier: "en_US_POSIX")
+        date.dateFormat = "yyyy-MM-dd-HH-mm-ss"
+        panel.nameFieldStringValue = "Diktant-\(date.string(from: entry.time)).wav"
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            self.work.async {
+                let saved = (try? audio.wav().write(to: url, options: .atomic)) != nil
+                self.main {
+                    if self.stage == .idle { self.notice(saved ? "Recording saved" : "Couldn’t save recording") }
+                }
+            }
+        }
+    }
+
+    func remove(_ entry: Dictated) {
+        if entry.audio != nil { stopPlayback() }
+        history.removeAll { $0.id == entry.id }
+        refresh()
+    }
+    func clearHistory() { stopPlayback(); history.removeAll(); refresh() }
     func discardFailed() { failed = nil; refresh() }
 
     /// Ends the current take and shows a short message in the capsule and on Home.
     private func notice(_ text: String) {
         turn += 1
         take = nil
+        target = nil
         retrying = false
         keys.escapeActive(false)
         stage = .idle
@@ -608,6 +681,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     var statusText: String {
         if !flash.isEmpty { return flash }
         switch stage {
+        case .starting: return "Starting microphone…"
         case .recording: return "Recording"
         case .processing: return retrying ? "Retrying Azure…" : "Processing…"
         case .idle:
@@ -630,7 +704,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         switch stage {
         case .idle where usable:
             menu.addItem(item(settings.shortcut == "Off" ? "Start dictation" : "Start dictation (\(settings.shortcut))") { $0.start() })
-        case .recording:
+        case .starting, .recording:
             menu.addItem(item("Stop and insert") { $0.stop() })
             menu.addItem(item("Cancel") { $0.cancel() })
         case .processing: menu.addItem(item("Cancel") { $0.cancel() })
@@ -668,7 +742,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         guard settings.bar else { return .hidden }
         switch stage {
         case .recording: return .recording
-        case .processing: return .pulse
+        case .starting, .processing: return .pulse
         case .idle:
             if !flash.isEmpty { return .notice(flash) }
             return !usable && download != nil ? .loading : .idle

@@ -108,6 +108,7 @@ struct SettingsPage: View {
 
             Rule().padding(EdgeInsets(top: g.section, leading: 0, bottom: g.item, trailing: 0))
             toggle("Show floating bar", g, Binding(get: { app.settings.bar }, set: { app.set(\.bar, $0) }))
+            toggle("Dictation sounds", g, Binding(get: { app.settings.sounds != false }, set: app.setSounds))
             toggle("Open at login", g, Binding(get: { app.opensAtLogin }, set: { app.openAtLogin($0) }))
             toggle("Automatic update checks", g, Binding(get: { app.settings.checkUpdates }, set: { app.set(\.checkUpdates, $0) }))
         }

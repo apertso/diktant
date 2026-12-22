@@ -15,7 +15,7 @@ The first launch installs Diktant for your Windows user. Pass `--portable` to ru
 
 ## Android 11 or later
 
-Build for ARM64 from Windows with PowerShell, JDK 17, Python, uv and the Android SDK. Set `ANDROID_HOME` and install SDK platform 36 and NDK 29.0.14033849.
+Build for ARM64 from Windows with PowerShell, JDK 17, Python, uv and the Android SDK. Set `ANDROID_HOME` and install SDK platform 36 and NDK 29.0.14206865.
 
 ```powershell
 rustup target add aarch64-linux-android

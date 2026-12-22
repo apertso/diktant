@@ -19,6 +19,10 @@ import java.nio.ByteOrder
 import java.util.concurrent.FutureTask
 import java.util.zip.ZipFile
 import kotlin.math.min
+import uniffi.diktant_core.Cue
+import uniffi.diktant_core.Dictation
+import uniffi.diktant_core.cueWav
+import uniffi.diktant_core.groqBudgetMs
 
 /** Runs in the debug APK. Inputs are synthetic fixtures only, with no reference answers. */
 class Checks : Instrumentation() {
@@ -38,10 +42,10 @@ class Checks : Instrumentation() {
         val file = File(targetContext.cacheDir,"checks.json")
         file.delete()
         try {
-            ZipFile(File(targetContext.cacheDir,"cases.zip")).use {
+            val group = args.getString("suite","batch")
+            if (group == "parity") parity() else ZipFile(File(targetContext.cacheDir,"cases.zip")).use {
                 archive = it
                 data = JSONObject(read("inputs.json").decodeToString())
-                val group = args.getString("suite","batch")
                 when (group) {
                     "floating" -> floating()
                     "ui", "mic" -> workflow(group == "mic")
@@ -55,6 +59,54 @@ class Checks : Instrumentation() {
         } catch (e: Throwable) {
             finish(Activity.RESULT_CANCELED,Bundle().apply { putString("stream","\n" + e.stackTraceToString()) })
         }
+    }
+
+    /** Exercises the generated bindings and host without a model, account or microphone. */
+    private fun parity() {
+        check(groqBudgetMs("я".repeat(40)) == 940UL)
+        check(groqBudgetMs("🌿".repeat(41)) == 947UL)
+        check(groqBudgetMs("word ".repeat(100)) == 2500UL)
+        val cue = cueWav(Cue.START)
+        val pcm = ByteBuffer.wrap(cue, 44, cue.size - 44).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val samples = ShortArray(16000)
+        pcm.get(samples, FRAME * 4, pcm.remaining())
+        fun recording() = Dictation(null, null).use {
+            it.add(samples.asList())
+            check(it.finish(true).text.isEmpty())
+            checkNotNull(it.recording())
+        }
+        val audio = recording()
+        val bytes = audio.wav()
+        check(bytes.size == 32044 && String(bytes, 0, 4) == "RIFF")
+        check(bytes.copyOfRange(44 + FRAME * 8, cue.size + FRAME * 8).contentEquals(cue.copyOfRange(44, cue.size)))
+        main {
+            History.clear()
+            val first = History.add(Draft("Snow.", "Snow.", 1, "", audio))
+            check(first.audio != null && !first.retryAzure)
+            val failed = History.add(Draft("", "", 0, "offline", recording(), retryAzure = true))
+            val next = History.add(Draft("Ветер.", "Ветер.", 1, "", recording()))
+            check(first.audio == null && next.audio != null && !next.retryAzure && failed.retryAzure)
+            History.retried(failed, Draft("Rain.", "Rain.", 1, "", recording()))
+            check(next.audio == null && failed.audio == null && History.items.first().audio != null)
+            check(History.items.count { it.audio != null } == 1)
+            History.clear()
+            check(History.items.isEmpty())
+            val target = DictationTarget()
+            var inserted = ""
+            target.focus { error("Stale connection") }
+            check(target.begin())
+            target.restart { inserted = it }
+            check(target.finish("One.") && inserted == "One.")
+            check(target.begin())
+            target.cancel()
+            target.restart { error("Cancelled") }
+            check(!target.finish("Two."))
+            check(target.begin())
+            target.focus(null)
+            target.restart { error("Lost focus") }
+            check(!target.finish("Three."))
+        }
+        report.put("parity", "passed")
     }
 
     private fun read(key: String) = archive.getInputStream(archive.getEntry(key)).use { it.readBytes() }

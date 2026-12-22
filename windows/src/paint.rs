@@ -17,7 +17,7 @@ pub const HERO: u32 = 0xe6f1e7;
 #[repr(u8)]
 pub enum Icon {
     None = 0, Home, Book, Gear, Sync, Mic, Stop, Copy, Trash, Plus, Shield, Cloud, Wave,
-    Check, Arrow, Close, Min, Max, Restore, Dots, Down, Up, Keyboard, Pen, External, Power,
+    Check, Arrow, Close, Min, Max, Restore, Dots, Down, Up, Keyboard, Pen, External, Power, Play, Save,
 }
 
 /// The desktop's 24-unit marks (desktop/art.py), stroked with round caps and joins.
@@ -49,6 +49,8 @@ fn marks(icon: Icon) -> &'static [&'static str] {
         Icon::Pen => &["M4 16 16.5 3.5q1.5-1.5 3 0l1 1q1.5 1.5 0 3L8 20l-5 1ZM14 6l4 4"],
         Icon::External => &["M14 4h6v6M20 4l-9 9M10 5H6q-2 0-2 2v11q0 2 2 2h11q2 0 2-2v-4"],
         Icon::Power => &["M12 2v10M6.5 5.5a9 9 0 1 0 11 0"],
+        Icon::Play => &["M7 4v16l13-8Z"],
+        Icon::Save => &["M12 3v12M7 10l5 5 5-5M4 20h16"],
     }
 }
 
@@ -160,7 +162,7 @@ fn mark(icon: Icon) -> Mark {
 
 pub fn mark_of(icon: Icon) -> &'static Mark {
     use std::sync::OnceLock;
-    const COUNT: usize = Icon::Power as usize + 1;
+    const COUNT: usize = u8::MAX as usize + 1; // Icon is a u8, so every mark fits.
     static MARKS: [OnceLock<Mark>; COUNT] = [const { OnceLock::new() }; COUNT];
     MARKS[icon as usize].get_or_init(|| mark(icon))
 }

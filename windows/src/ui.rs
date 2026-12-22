@@ -43,20 +43,29 @@ const MINT: (u8, u8, u8) = (0xc5, 0xf8, 0xd5);
 
 /// Screen edge the capsule is docked to. Side edges turn it upright.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Edge { Bottom, Top, Left, Right }
+pub enum Edge { Bottom, Left, Right }
 
 impl Edge {
+    const ALL: [Edge; 3] = [Edge::Bottom, Edge::Left, Edge::Right];
+
     pub fn parse(name: &str) -> Edge {
-        match name { "top" => Edge::Top, "left" => Edge::Left, "right" => Edge::Right, _ => Edge::Bottom }
+        // A saved top position falls back to the bottom of the same display.
+        match name { "left" => Edge::Left, "right" => Edge::Right, _ => Edge::Bottom }
     }
     pub fn name(self) -> &'static str {
-        match self { Edge::Bottom => "bottom", Edge::Top => "top", Edge::Left => "left", Edge::Right => "right" }
+        match self { Edge::Bottom => "bottom", Edge::Left => "left", Edge::Right => "right" }
     }
     pub fn side(self) -> bool { matches!(self, Edge::Left | Edge::Right) }
 
     pub fn nearest(work: &RECT, x: i32, y: i32) -> Edge {
-        [(work.bottom - y, Edge::Bottom), (y - work.top, Edge::Top), (x - work.left, Edge::Left), (work.right - x, Edge::Right)]
-            .into_iter().min_by_key(|e| e.0).unwrap().1
+        // Compare fractions of the work area, so portrait displays get the same zones.
+        let w = i64::from(work.right - work.left);
+        let h = i64::from(work.bottom - work.top);
+        Self::ALL.into_iter().min_by_key(|edge| match edge {
+            Edge::Bottom => i64::from(work.bottom - y) * w,
+            Edge::Left => i64::from(x - work.left) * h,
+            Edge::Right => i64::from(work.right - x) * h,
+        }).unwrap()
     }
 
     /// Top-left corner of a window centred on this edge.
@@ -64,9 +73,81 @@ impl Edge {
         let (cx, cy) = (work.left + (work.right - work.left - w) / 2, work.top + (work.bottom - work.top - h) / 2);
         match self {
             Edge::Bottom => (cx, work.bottom - h),
-            Edge::Top => (cx, work.top),
             Edge::Left => (work.left, cy),
             Edge::Right => (work.right - w, cy),
+        }
+    }
+}
+
+/// Three small, click-through marks at the capsule's landing positions.
+/// The capsule window keeps mouse capture and carries the logo.
+pub struct DockPreview {
+    guides: [HWND; 3],
+    last: Option<([i32; 4], f32, Edge)>,
+}
+
+impl DockPreview {
+    const BADGE: f32 = 28.0;
+
+    pub fn new(ui: &Ui) -> Self {
+        let class = wide("DiktantPopup");
+        let guides = Edge::ALL.map(|_| unsafe {
+            CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                class.as_ptr(), null(), WS_POPUP, 0, 0, 1, 1, null_mut(), null_mut(), ui.hinst, null_mut())
+        });
+        Self { guides, last: None }
+    }
+
+    fn badge(work: &RECT, p: POINT, scale: f32) -> (i32, i32) {
+        // Keep the logo clear of the edge marks, even at the very edge of the screen.
+        let size = (Self::BADGE * scale).ceil() as i32;
+        let inset = (24.0 * scale).ceil() as i32;
+        let x = p.x - size / 2;
+        let y = p.y - size - (8.0 * scale).round() as i32;
+        (x.min(work.right - inset - size).max(work.left + inset), y.min(work.bottom - inset - size).max(work.top))
+    }
+
+    fn marker(hwnd: HWND, work: &RECT, scale: f32, edge: Edge, active: bool) {
+        if hwnd.is_null() { return; }
+        let (w, h) = if edge.side() { (36.0, 60.0) } else { (60.0, 36.0) };
+        let (x, y) = edge.place(work, (w * scale).ceil() as i32, (h * scale).ceil() as i32);
+        crate::draw::layered(hwnd, w, h, x, y, scale, |c| {
+            let (length, thickness) = if active { (50.0, 7.0) } else { (38.0, 5.0) };
+            let (a, b) = if edge.side() { (thickness, length) } else { (length, thickness) };
+            let (left, top) = ((w - a) / 2.0, (h - b) / 2.0);
+            let rim = 1.0 / scale;
+            c.rrect(if active { crate::paint::MINT } else { 0xffffff }, if active { 0.85 } else { 0.35 },
+                (left - rim, top - rim, a + 2.0 * rim, b + 2.0 * rim), thickness / 2.0 + rim);
+            c.rrect(if active { 0x23795e } else { 0x384043 }, if active { 1.0 } else { 0.60 },
+                (left, top, a, b), thickness / 2.0);
+        });
+        unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+    }
+
+    pub fn show(&mut self, bar: HWND, work: &RECT, p: POINT, scale: f32) {
+        let edge = Edge::nearest(work, p.x, p.y);
+        let key = ([work.left, work.top, work.right, work.bottom], scale, edge);
+        let (x, y) = Self::badge(work, p, scale);
+        if self.last != Some(key) {
+            for (guide, target) in self.guides.into_iter().zip(Edge::ALL) {
+                Self::marker(guide, work, scale, target, target == edge);
+            }
+        }
+        if self.last.is_none_or(|(_, s, _)| s != scale) {
+            crate::draw::layered(bar, Self::BADGE, Self::BADGE, x, y, scale, |c| {
+                c.rrect(0x061b15, 0.14, (2.0, 3.0, 24.0, 24.0), 7.0);
+                crate::paint::logo(c, 3.0, 3.0, 22.0);
+            });
+        }
+        self.last = Some(key);
+        unsafe { SetWindowPos(bar, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE); }
+    }
+}
+
+impl Drop for DockPreview {
+    fn drop(&mut self) {
+        for guide in self.guides {
+            if !guide.is_null() { unsafe { DestroyWindow(guide); } }
         }
     }
 }
@@ -319,12 +400,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn capsule_docks_to_the_nearest_edge_of_any_monitor() {
+    fn capsule_docks_to_the_sides_or_bottom_of_any_monitor() {
         // A second monitor left of the primary one, with a taskbar.
         let work = RECT { left: -1920, top: 0, right: 0, bottom: 1040 };
         for (x, y, edge, place) in [
             (-900, 1000, Edge::Bottom, (-988, 1004)),
-            (-900, 30, Edge::Top, (-988, 0)),
+            (-900, 30, Edge::Right, (-56, 502)),
+            (-1100, 0, Edge::Left, (-1920, 502)),
             (-1900, 500, Edge::Left, (-1920, 502)),
             (-10, 500, Edge::Right, (-56, 502)),
         ] {
@@ -333,5 +415,26 @@ mod tests {
             assert_eq!(Edge::parse(edge.name()), edge);
         }
         assert_eq!(Edge::parse(""), Edge::Bottom);
+        assert_eq!(Edge::parse("top"), Edge::Bottom);
+        assert_eq!(Edge::ALL, [Edge::Bottom, Edge::Left, Edge::Right]);
+    }
+
+    #[test]
+    fn portrait_and_landscape_have_the_same_drop_zones() {
+        for (w, h) in [(900, 1600), (1600, 900)] {
+            let work = RECT { left: 0, top: 0, right: w, bottom: h };
+            assert_eq!(Edge::nearest(&work, w / 3, 3 * h / 4), Edge::Bottom);
+            assert_eq!(Edge::nearest(&work, w / 4, h * 2 / 3), Edge::Left);
+            assert_eq!(Edge::nearest(&work, 3 * w / 4, h * 2 / 3), Edge::Right);
+            assert_eq!(Edge::nearest(&work, w / 2, h / 2), Edge::Bottom);
+        }
+    }
+
+    #[test]
+    fn drag_logo_stays_above_the_pointer_and_inside_the_work_area() {
+        let work = RECT { left: -1200, top: -150, right: 0, bottom: 950 };
+        assert_eq!(DockPreview::badge(&work, POINT { x: -600, y: 300 }, 1.0), (-614, 264));
+        assert_eq!(DockPreview::badge(&work, POINT { x: -1200, y: -150 }, 1.5), (-1164, -150));
+        assert_eq!(DockPreview::badge(&work, POINT { x: -1, y: 1000 }, 1.5), (-78, 872));
     }
 }

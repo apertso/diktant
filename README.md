@@ -11,7 +11,7 @@
 
 🎙️ **Dictate and clean up text for free.** No account, subscription or weekly word limit.
 
-For the best quality, we recommend **bringing your own API keys (BYOK)**. Use Azure for speech recognition, Groq for text cleanup, or both. Provider fees may apply.
+For the best quality, we recommend Azure for speech recognition and Groq for text cleanup. **Bring your own API key (BYOK)** for either service or both. Provider fees may apply.
 
 - 🔒 **Private by default.** When you dictate offline, your audio stays on your device.
 - 🌍 **14 languages offline.** Cohere Nano automatically detects which language you’re speaking.
@@ -53,14 +53,25 @@ The one-time Cohere download is about **573 MB** on Android ARM64 and Apple sili
 
 ### Choose how you clean up text
 
-Say “Let’s meet on Tuesday, sorry, Thursday at noon” and get **“Let’s meet on Thursday at noon.”**
+|  | Gemma 4 E2B | Murmur LFM3 | Groq |
+|---|:---:|:---:|:---:|
+| Offline | ✅ | ✅ | — |
+| Platforms | Windows, macOS | Android | All three |
+| Cost | Free | Free | Fees may apply |
+| Model download | 4.6–7.5 GB | 1.05 GB | None |
 
-| Cleanup option | Model | Available on |
-|---|---|---|
-| Groq (BYOK) | Qwen 3.8 27B | Windows, macOS and Android |
-| Ollama | Gemma 4 E2B | Windows and macOS |
-| On this phone | Murmur LFM3 1.7B | Supported Android phones |
+Choose an editor or turn AI editing off in **Settings → Text cleanup**.
 
-You can pair any speech model with Groq. Only the transcript goes to Groq, so you can keep your audio private by using offline speech recognition.
+<details>
+<summary>Cleanup models and requirements</summary>
 
-Go to **Settings → Text cleanup** to choose an editor or turn AI editing off.
+**[Gemma 4 E2B](https://ollama.com/library/gemma4:e2b)** runs through Ollama on Windows and macOS. The download size depends on the Ollama model format.
+
+**Murmur LFM3 1.7B** runs on supported Android phones. Select **On this phone** to download it.
+
+**Groq** uses Qwen 3.8 27B and requires your own API key. Pair it with GigaAM or Cohere Nano to send just the transcript for cleanup while keeping your audio on your device.
+
+</details>
+
+> 🎙️ **You say** “Hola, Ana. We land at six… sorry, seven.”<br>
+> ✨ **Diktant writes** “Hola, Ana. We land at seven.”

@@ -17,6 +17,9 @@ import kotlin.math.sqrt
 import uniffi.diktant_core.CancelToken
 import uniffi.diktant_core.Dictation
 import uniffi.diktant_core.ProgressListener
+import uniffi.diktant_core.Recording
+import uniffi.diktant_core.Cue
+import uniffi.diktant_core.groqBudgetMs
 import uniffi.diktant_core.TextListener
 import uniffi.diktant_core.applyDictionary
 import uniffi.diktant_core.editText
@@ -85,17 +88,17 @@ internal object Engine {
 internal const val FRAME = 320
 internal const val LIMIT = 300 * 50
 /**
- * [audio] is set only when Azure failed. The offline model may have transcribed the recording instead.
+ * [retryAzure] is set only when Azure failed. An offline take must never acquire a cloud retry.
  * [late] is an edit that missed its deadline. It can only become a suggestion.
  */
 internal class Draft(val raw: String, val text: String, val segments: Int, val issue: String,
-                     val audio: List<ShortArray>? = null, val late: Future<Edit>? = null)
+                     val audio: Recording? = null, val late: Future<Edit>? = null, val retryAzure: Boolean = false)
 
 /** An edit with the dictionary applied. [issue] says why the draft was kept. */
-internal class Edit(val text: String, val issue: String = "")
+internal class Edit(val text: String, val issue: String = "", val changed: Boolean = true) {
+    val finished = SystemClock.elapsedRealtime()
+}
 
-// Groq must answer within the one-second target from Stop, recognition included.
-private const val GROQ_BUDGET_MS = 940L
 private const val GROQ_REVIEW_MS = 3000L
 // The on-phone model needs 1.4 seconds for a short message. Never hold the text much longer.
 private const val LOCAL_BUDGET_MS = 4000L
@@ -109,7 +112,6 @@ internal class Take(private val recognition: Recognition? = null, private val pr
     private val azure = recognition?.credentials()
     private var dictation: Dictation? = null
     private val waiting = ArrayList<ShortArray>()
-    private val audio = ArrayList<ShortArray>()
     private val cleanup = recognition?.cleanup.orEmpty()
     private val listener = object : TextListener { override fun onText(text: String) = preview(text) }
 
@@ -136,21 +138,26 @@ internal class Take(private val recognition: Recognition? = null, private val pr
 
     fun add(frame: ShortArray) {
         require(frame.size == FRAME)
-        if (azure != null) audio.add(frame)
         val d = open()
         if (d == null) waiting.add(frame) else d.add(frame.asList())
     }
 
-    fun finish(): Draft {
-        val stopped = SystemClock.elapsedRealtime()
+    fun finish(stopped: Long = SystemClock.elapsedRealtime(), filterCue: Boolean = false, replay: Recording? = null): Draft {
         var failed = ""
+        val d = open() ?: if (azure != null) start(null) else error("Speech model unavailable")
+        if (replay != null) {
+            check(azure != null)
+            d.replay(replay)
+        }
         val t = try {
-            val d = open() ?: if (azure != null) start(null) else error("Speech model unavailable")
-            d.finish()
+            d.finish(filterCue)
         } catch (e: uniffi.diktant_core.CoreException.Failed) {
             if (azure == null) throw e
             failed = e.reason
-            offline() ?: return Draft("", "", 0, failed, audio.toList())
+            val audio = d.recording() ?: throw e
+            val fallback = offline(audio) ?: return Draft("", "", 0, failed, audio, retryAzure = true)
+            audio.close()
+            fallback
         }
         val raw = t.text.trim()
         val issues = arrayListOf(when {
@@ -160,12 +167,13 @@ internal class Take(private val recognition: Recognition? = null, private val pr
         })
         val missed = azure != null && issues[0].isNotEmpty()
         val words = recognition?.dictionary.orEmpty()
-        var text = applyDictionary(Editing.clean(raw).ifBlank { raw }, words)
+        var text = applyDictionary(if (cleanup == "groq") raw else Editing.clean(raw).ifBlank { raw }, words)
         var late: Future<Edit>? = null
         if (raw.isNotEmpty()) edit(raw, words)?.let { (job, budget) ->
             val left = budget - (SystemClock.elapsedRealtime() - stopped)
             try {
-                val edit = job.get(maxOf(1L, left), TimeUnit.MILLISECONDS)
+                val edit = job.get(maxOf(0L, left), TimeUnit.MILLISECONDS)
+                if (edit.finished > stopped + budget) throw TimeoutException()
                 if (edit.issue.isEmpty()) text = edit.text else issues.add("Kept draft · ${edit.issue}")
             } catch (_: TimeoutException) {
                 late = job
@@ -173,16 +181,16 @@ internal class Take(private val recognition: Recognition? = null, private val pr
             } catch (_: ExecutionException) { issues.add("Kept draft · editor unavailable") }
         }
         return Draft(raw, text, t.segments.toInt(), issues.filter { it.isNotEmpty() }.joinToString(" · "),
-            audio.toList().takeIf { missed }, late)
+            if (raw.isNotEmpty() || missed) d.recording() else null, late, missed)
     }
 
     /** The model may have finished loading while Azure was failing. */
-    private fun offline(): uniffi.diktant_core.Transcript? {
+    private fun offline(audio: Recording): uniffi.diktant_core.Transcript? {
         runCatching { Engine.speech.submit {}.get() }
         val engine = Engine.core ?: return null
         return Dictation(engine, listener).use { d ->
-            audio.forEach { d.add(it.asList()) }
-            d.finish()
+            d.replay(audio)
+            d.finish(false)
         }
     }
 
@@ -192,8 +200,8 @@ internal class Take(private val recognition: Recognition? = null, private val pr
             val key = recognition?.groqKey
             Engine.cloud.submit<Edit> {
                 val edited = editText(raw, "groq", key, GROQ_REVIEW_MS.toULong())
-                Edit(applyDictionary(edited.text, words), edited.issue)
-            } to GROQ_BUDGET_MS
+                Edit(applyDictionary(edited.text, words), edited.issue, edited.changed)
+            } to groqBudgetMs(raw).toLong()
         }
         "ollama" -> {
             val source = Editing.clean(raw).ifBlank { raw }
@@ -215,15 +223,30 @@ internal class Take(private val recognition: Recognition? = null, private val pr
         dictation?.let { it.cancel(); it.close() }
         dictation = null
         waiting.clear()
-        audio.clear()
     }
 }
 
-internal class Capture {
-    @Volatile var stopped = false
+internal class Capture(private val sounds: Boolean) {
+    @Volatile private var stopTime: Long? = null
+    val stopped get() = stopTime != null
     @Volatile var cancelled = false
     @Volatile var count = 0
     @Volatile var peak = 0.0
+    private var listening = false
+
+    fun opened() {
+        if (stopped || cancelled) return
+        listening = true
+        if (sounds) Sounds.cue(Cue.START)
+    }
+
+    fun stop() {
+        if (stopped || cancelled) return
+        stopTime = SystemClock.elapsedRealtime()
+        if (listening && sounds) Sounds.cue(Cue.STOP)
+    }
+
+    fun finish(take: Take) = take.finish(stopTime ?: SystemClock.elapsedRealtime(), sounds)
 
     @SuppressLint("MissingPermission")
     fun read(take: Take, started: () -> Unit, level: (Double) -> Unit) {
@@ -231,22 +254,47 @@ internal class Capture {
         val format = AudioFormat.ENCODING_PCM_16BIT
         val min = AudioRecord.getMinBufferSize(16000, mono, format)
         check(min > 0)
-        val record = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            16000, mono, format, maxOf(min * 2, 16000))
+        fun open(): AudioRecord {
+            val record = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                16000, mono, format, maxOf(min * 2, 16000))
+            try {
+                check(record.state == AudioRecord.STATE_INITIALIZED)
+                record.startRecording()
+                check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+                return record
+            } catch (e: Exception) {
+                record.release()
+                throw e
+            }
+        }
+        var record = open()
         try {
-            check(record.state == AudioRecord.STATE_INITIALIZED)
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
-            record.startRecording()
-            check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING)
-            started()
+            var deadline = SystemClock.elapsedRealtime() + 300
+            var reopened = false
             while (!cancelled && !stopped && count < LIMIT) {
                 val frame = ShortArray(FRAME)
                 var pos = 0
-                while (pos < FRAME) {
-                    val n = record.read(frame, pos, FRAME - pos, AudioRecord.READ_BLOCKING)
+                while (pos < FRAME && !cancelled && !stopped) {
+                    // A blocking first read can hang forever on a stale audio route.
+                    val mode = if (count == 0) AudioRecord.READ_NON_BLOCKING else AudioRecord.READ_BLOCKING
+                    val n = record.read(frame, pos, FRAME - pos, mode)
+                    if (n <= 0 && count == 0) {
+                        if (n < 0 || SystemClock.elapsedRealtime() >= deadline) {
+                            check(!reopened)
+                            record.release()
+                            record = open()
+                            pos = 0
+                            reopened = true
+                            deadline = SystemClock.elapsedRealtime() + 300
+                        } else SystemClock.sleep(4)
+                        continue
+                    }
                     check(n > 0)
                     pos += n
                 }
+                if (pos == 0 || cancelled) break
+                if (count == 0) started()
                 val rms = sqrt(frame.sumOf { it.toDouble() * it } / FRAME)
                 peak = maxOf(peak, rms)
                 if (++count % 3 == 0) level(rms)

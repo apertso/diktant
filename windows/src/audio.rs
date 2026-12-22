@@ -7,7 +7,7 @@ use windows_sys::Win32::Media::MMSYSERR_NOERROR;
 use windows_sys::Win32::Media::Multimedia::DRVM_MAPPER_PREFERRED_GET;
 use windows_sys::Win32::System::Threading::{CreateEventW, ResetEvent, WaitForSingleObject};
 
-const MIC_ERROR: &str = "Check microphone in Settings";
+pub const MIC_ERROR: &str = "Check microphone in Settings";
 const BUFFERS: usize = 10;
 /// 60 ms per buffer keeps the tail short at Stop.
 const SAMPLES: usize = 960;
@@ -40,11 +40,32 @@ fn preferred_input() -> u32 {
     id
 }
 
+/// When Windows last changed the effects of an input. A handle opened before that can start
+/// without an error and then deliver no sound.
+fn effects_changed(id: u32) -> Option<u64> {
+    use windows_sys::Win32::System::Registry::*;
+    const QUERY_ENDPOINT: u32 = 0x0811; // DRV_QUERYFUNCTIONINSTANCEID
+    let mut endpoint = [0u16; 256];
+    unsafe {
+        if waveInMessage(id as usize as HWAVEIN, QUERY_ENDPOINT, endpoint.as_mut_ptr() as usize, size_of_val(&endpoint)) != MMSYSERR_NOERROR { return None; }
+        let n = endpoint.iter().position(|&c| c == 0)?;
+        let endpoint = String::from_utf16_lossy(&endpoint[..n]);
+        let key = format!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Capture\\{}\\FxProperties", endpoint.rsplit('.').next()?);
+        let mut h: HKEY = std::ptr::null_mut();
+        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, crate::store::wide(&key).as_ptr(), 0, KEY_READ, &mut h) != 0 { return None; }
+        let mut at = zeroed::<windows_sys::Win32::Foundation::FILETIME>();
+        let none = std::ptr::null_mut;
+        let r = RegQueryInfoKeyW(h, null::<u16>() as _, none(), null(), none(), none(), none(), none(), none(), none(), none(), &mut at);
+        RegCloseKey(h);
+        (r == 0).then_some((at.dwHighDateTime as u64) << 32 | at.dwLowDateTime as u64)
+    }
+}
+
 struct Buffer { header: WAVEHDR, data: Box<[i16; SAMPLES]> }
 
 pub struct Capture {
-    handle: HWAVEIN, event: HANDLE, buffers: Vec<Box<Buffer>>, next: usize,
-    default_input: Option<u32>,
+    handle: HWAVEIN, event: HANDLE, buffers: Vec<Box<Buffer>>, next: usize, device: u32,
+    default_input: Option<u32>, effects: Option<u64>,
 }
 
 impl Capture {
@@ -52,6 +73,7 @@ impl Capture {
     pub fn prepare(name: &str) -> Result<Capture, String> {
         let device = device_id(name);
         let default_input = (device == WAVE_MAPPER).then(preferred_input);
+        let effects = effects_changed(default_input.unwrap_or(device));
         unsafe {
             let event = CreateEventW(null(), 0, 0, null());
             if event.is_null() { return Err(MIC_ERROR.into()); }
@@ -65,7 +87,7 @@ impl Capture {
                 CloseHandle(event);
                 return Err(MIC_ERROR.into());
             }
-            let mut cap = Capture { handle, event, buffers: Vec::new(), next: 0, default_input };
+            let mut cap = Capture { handle, event, buffers: Vec::new(), next: 0, device, default_input, effects };
             for _ in 0..BUFFERS {
                 let mut b = Box::new(Buffer { header: zeroed(), data: Box::new([0i16; SAMPLES]) });
                 b.header.lpData = b.data.as_mut_ptr() as _;
@@ -98,6 +120,7 @@ impl Capture {
 
     pub fn start(&mut self) -> Result<(), String> {
         if self.default_input.is_some_and(|id| id != preferred_input())
+            || self.effects != effects_changed(self.default_input.unwrap_or(self.device))
             || unsafe { waveInStart(self.handle) } != MMSYSERR_NOERROR {
             return Err(MIC_ERROR.into());
         }
@@ -155,6 +178,34 @@ impl Drop for Capture {
     }
 }
 
+pub use diktant_core::audio::{only_cue, Cue};
+
+/// Plays without holding up the caller.
+pub fn play_cue(cue: Cue) {
+    use std::sync::OnceLock;
+    static WAVS: [OnceLock<Vec<u8>>; 3] = [const { OnceLock::new() }; 3];
+    std::thread::spawn(move || {
+        let wav = WAVS[cue as usize].get_or_init(|| diktant_core::audio::cue_wav(cue));
+        unsafe { PlaySoundW(wav.as_ptr() as _, std::ptr::null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT); }
+    });
+}
+
+/// Plays a recording from memory on the default speakers. Dropping it stops the sound.
+pub struct Playback(#[allow(dead_code)] Vec<u8>); // Windows reads the bytes until the sound stops.
+
+impl Playback {
+    pub fn start(pcm: &[i16]) -> Option<Self> {
+        let mut wav = Vec::with_capacity(44 + pcm.len() * 2);
+        diktant_core::session::append_wav(&mut wav, pcm);
+        let ok = unsafe { PlaySoundW(wav.as_ptr() as _, std::ptr::null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT) } != 0;
+        ok.then_some(Self(wav))
+    }
+}
+
+impl Drop for Playback {
+    fn drop(&mut self) { unsafe { PlaySoundW(null(), std::ptr::null_mut(), 0); } }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,6 +215,7 @@ mod tests {
     fn prepared_microphone_stays_stopped_across_resets() {
         let mut mic = Capture::prepare("System default").unwrap();
         let handle = mic.handle;
+        assert!(mic.effects.is_some());
         for _ in 0..3 {
             std::thread::sleep(std::time::Duration::from_millis(150));
             assert!(mic.buffers.iter().all(|b| b.header.dwFlags & WHDR_INQUEUE != 0
@@ -171,6 +223,10 @@ mod tests {
             let (tail, prepared) = mic.stop().unwrap();
             assert!(tail.is_empty());
             mic = prepared.unwrap();
+            // Opening and resetting the microphone must not look like a settings change.
+            let started = std::time::Instant::now();
+            assert_eq!(mic.effects, effects_changed(preferred_input()));
+            println!("effects check: {:?}", started.elapsed());
             assert_eq!(mic.handle, handle);
         }
     }

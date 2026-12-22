@@ -72,6 +72,8 @@ internal class Recognition(context: Context) {
     // Device-local like Windows. Sync only selects cloud versus offline.
     var cohere get() = prefs.getBoolean("cohere", false)
         set(value) = prefs.edit().putBoolean("cohere", value).apply()
+    var sounds get() = prefs.getBoolean("sounds", true)
+        set(value) = prefs.edit().putBoolean("sounds", value).apply()
     val offlineName get() = if (cohere) "Cohere Nano" else "GigaAM"
 
     var azure get() = enabled

@@ -1,12 +1,14 @@
 import AppKit
 
 /// Screen edge the capsule is docked to, as on Windows. Side edges turn it upright.
-enum Edge: String {
-    case bottom, top, left, right
+enum Edge: String, CaseIterable {
+    case bottom, left, right
     var side: Bool { self == .left || self == .right }
 
     static func nearest(_ area: NSRect, _ p: NSPoint) -> Edge {
-        let distances: [(CGFloat, Edge)] = [(p.y - area.minY, .bottom), (area.maxY - p.y, .top), (p.x - area.minX, .left), (area.maxX - p.x, .right)]
+        // Compare fractions of the work area on portrait and landscape screens alike.
+        let distances: [(CGFloat, Edge)] = [((p.y - area.minY) * area.width, .bottom),
+            ((p.x - area.minX) * area.height, .left), ((area.maxX - p.x) * area.height, .right)]
         return distances.min { $0.0 < $1.0 }!.1
     }
 
@@ -15,7 +17,6 @@ enum Edge: String {
         let middle = NSPoint(x: area.midX - size.width / 2, y: area.midY - size.height / 2)
         switch self {
         case .bottom: return NSPoint(x: middle.x, y: area.minY)
-        case .top: return NSPoint(x: middle.x, y: area.maxY - size.height)
         case .left: return NSPoint(x: area.minX, y: middle.y)
         case .right: return NSPoint(x: area.maxX - size.width, y: middle.y)
         }
@@ -31,18 +32,26 @@ final class FloatingBar {
     var clicked: () -> Void = {}
     var rightClicked: (NSEvent, NSView) -> Void = { _, _ in }
     var moved: (Edge, NSPoint) -> Void = { _, _ in }
+    var dragging: (Bool) -> Void = { _ in }
     /// Edge and screen the user chose. Without them the capsule sits at the bottom of the main screen.
     var edge: Edge?
     var spot: NSPoint?
     var look = Look.hidden { didSet { if look != oldValue { show() } } }
 
-    private let panel: NSPanel
+    private let panel = FloatingBar.makePanel()
     private let view = BarView()
     private var timer: Timer?
     private var pointer: NSPoint?
 
-    init() {
-        panel = NSPanel(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+    private lazy var markers = Edge.allCases.map { _ -> NSPanel in
+        let panel = FloatingBar.makePanel()
+        panel.ignoresMouseEvents = true
+        panel.contentView = Marker()
+        return panel
+    }
+
+    private static func makePanel() -> NSPanel {
+        let panel = NSPanel(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
         panel.level = .statusBar
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -50,6 +59,10 @@ final class FloatingBar {
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        return panel
+    }
+
+    init() {
         panel.contentView = view
         view.bar = self
         // The Dock can appear, hide or change size at any of these moments.
@@ -73,6 +86,7 @@ final class FloatingBar {
     }
 
     private func show() {
+        cancelDrag()
         view.look = look
         guard look != .hidden else {
             timer?.invalidate()
@@ -106,31 +120,60 @@ final class FloatingBar {
         }
     }
 
-    /// Follows the pointer during a drag, already turned the way it will land. Otherwise sits on its edge.
+    /// AppKit positions windows in points on the destination display.
     func place() {
         guard look != .hidden, let screen = screen(at: pointer ?? spot) else { return }
         let area = FloatingBar.area(screen)
-        let side = pointer.map { Edge.nearest(area, $0) } ?? edge ?? spot.map { Edge.nearest(area, $0) } ?? .bottom
+        if let p = pointer {
+            let active = Edge.nearest(area, p)
+            for (edge, marker) in zip(Edge.allCases, markers) {
+                let size = edge.side ? NSSize(width: 36, height: 60) : NSSize(width: 60, height: 36)
+                let frame = NSRect(origin: edge.place(area, size), size: size)
+                if marker.frame != frame { marker.setFrame(frame, display: true) }
+                (marker.contentView as? Marker)?.active = edge == active
+                if !marker.isVisible { marker.orderFrontRegardless() }
+            }
+            let x = max(area.minX + 24, min(p.x - 14, area.maxX - 52))
+            let y = max(area.minY + 24, min(p.y + 8, area.maxY - 28))
+            panel.setFrame(NSRect(x: x, y: y, width: 28, height: 28), display: true)
+            return
+        }
+        let side = edge ?? spot.map { Edge.nearest(area, $0) } ?? .bottom
         let size = view.turn(side)
-        let origin = pointer.map { NSPoint(x: $0.x - size.width / 2, y: $0.y - size.height / 2) } ?? side.place(area, size)
-        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        panel.setFrame(NSRect(origin: side.place(area, size), size: size), display: true)
         view.needsDisplay = true
     }
 
     fileprivate func drag(to point: NSPoint) {
+        if pointer == nil {
+            dragging(true)
+            view.badge = true
+        }
         pointer = point
         place()
+    }
+
+    @discardableResult
+    func cancelDrag() -> Bool {
+        view.resetPress()
+        guard pointer != nil else { return false }
+        drop(at: nil)
+        return true
     }
 
     /// Lands on the nearest edge, or returns to the old one if the drag was cancelled.
     fileprivate func drop(at point: NSPoint?) {
         pointer = nil
+        view.badge = false
+        markers.forEach { $0.orderOut(nil) }
+        dragging(false)
         if let point, let screen = screen(at: point) {
             let side = Edge.nearest(FloatingBar.area(screen), point)
             (edge, spot) = (side, point)
             moved(side, point)
         }
         place()
+        animate()
     }
 
     /// Runs only while something moves.
@@ -148,9 +191,32 @@ final class FloatingBar {
     }
 }
 
+/// Click-through hints at the three landing positions, with a one-pixel rim.
+private final class Marker: NSView {
+    var active = false { didSet { if oldValue != active { needsDisplay = true } } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let length: CGFloat = active ? 50 : 38
+        let thickness: CGFloat = active ? 7 : 5
+        let side = bounds.height > bounds.width
+        let w = side ? thickness : length
+        let h = side ? length : thickness
+        let rect = NSRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h)
+        let rim = 1 / (window?.backingScaleFactor ?? 1)
+        let r = thickness / 2
+        (active ? BarView.mint : NSColor.white).withAlphaComponent(active ? 0.85 : 0.35).setFill()
+        NSBezierPath(roundedRect: rect.insetBy(dx: -rim, dy: -rim), xRadius: r + rim, yRadius: r + rim).fill()
+        let green = NSColor(srgbRed: 35/255, green: 121/255, blue: 94/255, alpha: 1)
+        let grey = NSColor(srgbRed: 56/255, green: 64/255, blue: 67/255, alpha: 0.6)
+        (active ? green : grey).setFill()
+        NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r).fill()
+    }
+}
+
 private final class BarView: NSView {
     static let silence = [CGFloat](repeating: 0, count: 23)
-    private static let mint = NSColor(srgbRed: 197 / 255, green: 248 / 255, blue: 213 / 255, alpha: 1)
+    static let mint = NSColor(srgbRed: 197 / 255, green: 248 / 255, blue: 213 / 255, alpha: 1)
+    var badge = false { didSet { needsDisplay = true } }
     weak var bar: FloatingBar?
     var levels = BarView.silence
     var look = FloatingBar.Look.hidden { didSet { describe() } }
@@ -159,6 +225,7 @@ private final class BarView: NSView {
     private var tick: CGFloat = 0
     private var upright = false
     private var press: (from: NSPoint, dragged: Bool)?
+    private var droppedAt: NSPoint?
     private let font = NSFont.systemFont(ofSize: 13)
 
     override var isFlipped: Bool { true }
@@ -179,6 +246,7 @@ private final class BarView: NSView {
     }
 
     var moving: Bool {
+        if badge { return false }
         switch look {
         case .recording, .pulse, .loading: return true
         case .idle: return reveal != (hover ? 1 : 0)
@@ -212,9 +280,15 @@ private final class BarView: NSView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
     }
-    override func mouseEntered(with event: NSEvent) { hover = true; bar?.animate() }
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseMoved(with event: NSEvent) {
+        guard !badge, !hover, droppedAt != NSEvent.mouseLocation else { return }
+        droppedAt = nil
+        hover = true
+        bar?.animate()
+    }
     override func mouseExited(with event: NSEvent) { hover = press != nil; bar?.animate() }
 
     override func mouseDown(with event: NSEvent) { press = (NSEvent.mouseLocation, false) }
@@ -228,22 +302,25 @@ private final class BarView: NSView {
     override func mouseUp(with event: NSEvent) {
         guard let p = press else { return }
         press = nil
-        if p.dragged { release(at: NSEvent.mouseLocation) }
+        if p.dragged { resetPress(); bar?.drop(at: NSEvent.mouseLocation) }
         else {
             if !bounds.contains(convert(event.locationInWindow, from: nil)) { hover = false; bar?.animate() }
             bar?.clicked()
         }
     }
     /// The capsule leaves the pointer behind. A new move over it expands it again.
-    private func release(at point: NSPoint?) {
+    func resetPress() {
+        guard badge || press != nil else { return }
+        if badge { droppedAt = NSEvent.mouseLocation }
+        press = nil
         hover = false
-        bar?.drop(at: point)
-        bar?.animate()
+        reveal = 0
     }
+    private var cancelledDrag = false
     override func rightMouseDown(with event: NSEvent) {
-        if let p = press { press = nil; if p.dragged { release(at: nil) } }
+        cancelledDrag = bar?.cancelDrag() == true
     }
-    override func rightMouseUp(with event: NSEvent) { bar?.rightClicked(event, self) }
+    override func rightMouseUp(with event: NSEvent) { if !cancelledDrag { bar?.rightClicked(event, self) } }
 
     // MARK: Drawing
 
@@ -269,6 +346,13 @@ private final class BarView: NSView {
         bounds.fill()
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         context.saveGState()
+        if badge {
+            pill(14, 15, 24, 24, NSColor(srgbRed: 6/255, green: 27/255, blue: 21/255, alpha: 0.14), radius: 7)
+            context.translateBy(x: 3, y: 3)
+            Art(context).logo(22)
+            context.restoreGState()
+            return
+        }
         context.translateBy(x: bounds.midX, y: bounds.midY)
         // Side edges swap the two axes.
         if upright { context.concatenate(CGAffineTransform(a: 0, b: 1, c: 1, d: 0, tx: 0, ty: 0)) }

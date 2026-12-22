@@ -98,6 +98,7 @@ struct Settings: Codable {
     var azureResource: String?
     var editor = "raw"
     var bar = true
+    var sounds: Bool? // Device-local. Missing in older files means enabled.
     // Where the user dropped the bar, which picks the screen, and the edge it landed on. Missing until then.
     var barCenter: [Double]?
     var barEdge: String?

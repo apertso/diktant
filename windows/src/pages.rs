@@ -343,6 +343,7 @@ impl App {
         let row = if compact { 38.0 } else { 46.0 };
         for (flag, label, value) in [
             (Flag::Bar, "Show floating bar", self.settings.bar),
+            (Flag::Sounds, "Dictation sounds", self.settings.sounds),
             (Flag::Startup, "Start with Windows", self.v.startup),
             (Flag::Updates, "Automatic update checks", self.settings.check_updates),
         ] {

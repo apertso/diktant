@@ -1,5 +1,5 @@
 //! Direct MAI-Transcribe 2.5 Clean recognition of one completed take.
-use crate::{asr::RATE, net};
+use crate::{asr::RATE, net, session};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::Deserialize;
 use std::time::Duration;
@@ -68,16 +68,8 @@ fn multipart(boundary: &str, pcm: &[i16]) -> Vec<u8> {
         "--{boundary}\r\nContent-Disposition: form-data; name=\"definition\"\r\nContent-Type: application/json\r\n\r\n{DEFINITION}\r\n\
          --{boundary}\r\nContent-Disposition: form-data; name=\"audio\"; filename=\"clip.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
     ).into_bytes();
-    let n = (pcm.len() * 2) as u32;
-    body.reserve(44 + n as usize + boundary.len() + 8);
-    body.extend(b"RIFF");
-    body.extend((36 + n).to_le_bytes());
-    body.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
-    body.extend((RATE as u32).to_le_bytes());
-    body.extend((2 * RATE as u32).to_le_bytes());
-    body.extend(b"\x02\0\x10\0data");
-    body.extend(n.to_le_bytes());
-    for s in pcm { body.extend(s.to_le_bytes()); }
+    body.reserve(44 + pcm.len() * 2 + boundary.len() + 8);
+    session::append_wav(&mut body, pcm);
     body.extend(format!("\r\n--{boundary}--\r\n").as_bytes());
     body
 }

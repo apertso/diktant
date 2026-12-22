@@ -2,6 +2,7 @@
 uniffi::setup_scaffolding!();
 
 pub mod asr;
+pub mod audio;
 pub mod azure;
 pub mod cohere;
 pub mod editing;
