@@ -105,7 +105,7 @@ jobs:
         run: node scripts/check-bundle-sizes.mjs out windows
 
   android:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     timeout-minutes: 60
     concurrency:
       group: diktant-android-${{ github.event_name }}-${{ github.ref }}
@@ -124,6 +124,7 @@ jobs:
           cache-jdk: false
       - name: Rust version
         id: tools
+        shell: bash
         run: echo "rustc=$(rustc -V)" >> "$GITHUB_OUTPUT"
       - name: Cache llama.cpp library
         id: llama
@@ -143,13 +144,17 @@ jobs:
       # The runner image already has the SDK platform and build tools.
       - name: Install the NDK
         if: steps.llama.outputs.cache-hit != 'true' || steps.core.outputs.cache-hit != 'true'
-        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;29.0.14033849" > /dev/null'
+        shell: pwsh
+        run: |
+          & "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat" --install "ndk;29.0.14033849" | Out-Null
+          # sdkmanager can skip a package and still report success.
+          if ($LASTEXITCODE -or !(Test-Path "$env:ANDROID_HOME\ndk\29.0.14033849\source.properties")) { throw 'NDK installation failed' }
       - name: Build llama.cpp library
         if: steps.llama.outputs.cache-hit != 'true'
         shell: pwsh
         working-directory: android
         run: |
-          pipx install "uv==0.13.12"
+          python -m pip install --disable-pip-version-check "uv==0.13.12"
           if ($LASTEXITCODE) { throw 'uv installation failed' }
           ./setup.ps1
           ./native.ps1 -SkipCore
@@ -182,7 +187,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          ./gradlew --no-daemon --build-cache assembleRelease
+          ./gradlew.bat --no-daemon --build-cache assembleRelease
           if ($LASTEXITCODE) { throw 'gradle failed' }
           $v = (Get-Content ../version.json | ConvertFrom-Json).version
           New-Item -ItemType Directory -Force ../out/diktant-android | Out-Null
