@@ -4,13 +4,14 @@ import { extname, join } from 'node:path';
 // Each CI artifact contains the file users download. macOS adds a ZIP for in-app updates.
 const limit = 8_000_000;
 const packages = { windows: ['.exe'], macos: ['.dmg', '.zip'], android: ['.apk'] };
-const root = process.argv[2];
-if (!root || process.argv.length !== 3) {
-  console.error('Usage: node scripts/check-bundle-sizes.mjs <artifact-directory>');
+const [root, only, ...extra] = process.argv.slice(2);
+if (!root || extra.length || (only && !Object.hasOwn(packages, only))) {
+  console.error(`Usage: node scripts/check-bundle-sizes.mjs <artifact-directory> [${Object.keys(packages).join('|')}]`);
   process.exit(1);
 }
 
 for (const [platform, expected] of Object.entries(packages)) {
+  if (only && platform !== only) continue;
   const directory = join(root, `diktant-${platform}`);
   try {
     if (!lstatSync(directory).isDirectory()) throw new Error('expected an artifact directory');

@@ -21,7 +21,7 @@ function packages(t, offset = 0) {
     writeFileSync(files[type], '');
     truncateSync(files[type], limit + offset);
   }
-  const run = () => spawnSync(process.execPath, [script, root], { encoding: 'utf8' });
+  const run = (...args) => spawnSync(process.execPath, [script, root, ...args], { encoding: 'utf8' });
   return { files, run };
 }
 
@@ -63,4 +63,14 @@ test('reports every invalid package in one pass', t => {
   for (const platform of ['windows', 'macos', 'android']) {
     assert.ok(result.stderr.includes(`FAIL ${platform} `));
   }
+});
+
+test('a build job checks only its own platform', t => {
+  const { files, run } = packages(t);
+  rmSync(files['.exe']);
+  truncateSync(files['.apk'], limit + 1);
+  assert.equal(run('macos').status, 0);
+  assert.equal(run('windows').status, 1);
+  assert.equal(run('android').status, 1);
+  assert.equal(run('linux').status, 1);
 });
