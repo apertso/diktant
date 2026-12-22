@@ -28,7 +28,7 @@ jobs:
       - name: Build
         shell: bash
         env:
-          CARGO_LOG: cargo::core::compiler::fingerprint=info
+          CARGO_TERM_VERBOSE: false
         run: |
           units() { python - <<'PY'
           import re,glob,json,os
@@ -37,8 +37,27 @@ jobs:
           for u in sorted(d,key=lambda u:u['start']): print('RESULT unit',u['name'],u.get('target'),u.get('mode'),'start',u['start'],'took',u['duration'])
           PY
           }
-          build() { cargo rustc --locked --release --timings -p diktant -- -Cllvm-args=-inline-threshold=100 2>&1 | tee log.txt | grep -v fingerprint; grep -E 'dirty|stale' log.txt | cut -c1-400 | head -8 | sed 's/^/RESULT /'; units; }
+          build() { cargo rustc --locked --release --timings -p diktant -- -Cllvm-args=-inline-threshold=100; units; }
           SECONDS=0; cargo metadata --locked --format-version 1 > /dev/null; echo "RESULT metadata ${SECONDS}s"
           SECONDS=0; build; echo "RESULT first ${SECONDS}s"
           touch core/src/lib.rs windows/src/main.rs
           SECONDS=0; build; echo "RESULT second ${SECONDS}s"
+
+  # Same job name as apps.yml, to time a core change with the saved dependency cache.
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+          cache-bin: false
+      - name: Rust core
+        shell: pwsh
+        run: |
+          rustup target add aarch64-linux-android
+          $s = Get-Date; ./android/core.ps1; if ($LASTEXITCODE) { throw 'core failed' }
+          "RESULT core after a change $([int]((Get-Date) - $s).TotalSeconds)s"

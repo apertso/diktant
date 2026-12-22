@@ -20,7 +20,9 @@ rm -rf "$OUT"; mkdir -p "$OUT/gen" "$APP/Contents/MacOS" "$APP/Contents/Resource
 
 # Keep symbols for UniFFI metadata; the final executable is stripped below.
 export CARGO_PROFILE_RELEASE_STRIP=false MACOSX_DEPLOYMENT_TARGET=14.0
-cargo build --release --target $TARGET -p diktant-core
+# More codegen units compile the core in parallel. The inference crates are not affected.
+cargo build --locked --release --target $TARGET -p diktant-core \
+    --config 'profile.release.package.diktant-core.codegen-units=16'
 cargo run -q -p uniffi-bindgen -- generate --library target/$TARGET/release/libdiktant_core.dylib \
     --language swift --no-format --out-dir "$OUT/gen"
 
