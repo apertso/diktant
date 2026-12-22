@@ -66,10 +66,12 @@ jobs:
       HAS_CERT: ${{ secrets.WINDOWS_CERT_PFX != '' }}
     steps:
       # The first compiler and linker start on a fresh runner takes about 20 s.
-      # Get it done during checkout and cache restore.
+      # Get it done during checkout and cache restore. The drive with the temporary
+      # folder is also much faster at unpacking crates.
       - name: Warm up the compiler
         shell: bash
         run: |
+          echo "CARGO_HOME=$RUNNER_TEMP\\cargo-home" >> "$GITHUB_ENV"
           cd "$RUNNER_TEMP"
           echo 'fn main() {}' > warm.rs
           rustc -O warm.rs < /dev/null > /dev/null 2>&1 &
@@ -224,6 +226,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          key: debug-bindings
           cache-bin: false
       - name: Signing certificate (optional)
         if: env.HAS_CERT == 'true'

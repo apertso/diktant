@@ -20,23 +20,25 @@ rm -rf "$OUT"; mkdir -p "$OUT/gen" "$APP/Contents/MacOS" "$APP/Contents/Resource
 
 # Keep symbols for UniFFI metadata; the final executable is stripped below.
 export CARGO_PROFILE_RELEASE_STRIP=false MACOSX_DEPLOYMENT_TARGET=14.0
-# Rust compiles the core on one CPU. Meanwhile, prepare the bindings tool and let Swift load
-# Apple's frameworks, which takes longer than compiling the app itself on a fresh machine.
-cargo build --locked -q -p uniffi-bindgen &
-grep -hE '^import ' macos/Sources/*.swift | sort -u > "$OUT/gen/frameworks.swift"
-swiftc -O -wmo -swift-version 5 -target arm64-apple-macos14.0 -module-name Frameworks \
-    -c "$OUT/gen/frameworks.swift" -o "$OUT/gen/frameworks.o" > /dev/null 2>&1 || true &
-cargo build --locked --release --target $TARGET -p diktant-core
-wait
-cargo run -q -p uniffi-bindgen -- generate --library target/$TARGET/release/libdiktant_core.dylib \
-    --language swift --no-format --out-dir "$OUT/gen"
+cargo build --locked --release --target $TARGET -p diktant-core &
+RUST=$!
 
+# Swift needs only the bindings. Take them from a quick debug build, so the app and the
+# optimized core compile at the same time.
+bindings() { target/debug/uniffi-bindgen generate --library "$1" --language swift --no-format --out-dir "$2"; }
+cargo build --locked -p diktant-core -p uniffi-bindgen
+bindings target/debug/libdiktant_core.dylib "$OUT/gen"
 swiftc -O -wmo -swift-version 5 -target arm64-apple-macos14.0 -module-name Diktant \
     -Xcc -fmodule-map-file="$OUT/gen/diktant_coreFFI.modulemap" -I "$OUT/gen" \
-    "$OUT/gen/diktant_core.swift" macos/Sources/*.swift \
-    target/$TARGET/release/libdiktant_core.a \
+    -c "$OUT/gen/diktant_core.swift" macos/Sources/*.swift -o "$OUT/Diktant.o"
+
+wait $RUST
+bindings target/$TARGET/release/libdiktant_core.dylib "$OUT/gen-release"
+diff -r "$OUT/gen" "$OUT/gen-release"
+swiftc -target arm64-apple-macos14.0 "$OUT/Diktant.o" target/$TARGET/release/libdiktant_core.a \
     -framework AppKit -framework AVFoundation -framework Carbon -framework Security -framework SystemConfiguration \
     -Xlinker -dead_strip -o "$APP/Contents/MacOS/Diktant"
+rm -rf "$OUT/Diktant.o" "$OUT/gen-release"
 strip -x "$APP/Contents/MacOS/Diktant"
 
 sed -e 's/$(EXECUTABLE_NAME)/Diktant/' -e 's/$(PRODUCT_BUNDLE_IDENTIFIER)/app.diktant/' \
