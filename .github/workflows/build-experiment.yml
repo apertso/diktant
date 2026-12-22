@@ -11,23 +11,50 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: never
-  CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
+  # Same job name and environment as apps.yml, so it restores the same dependency cache.
   windows:
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: fat, lto: fat, cgu: 1, flags: '' }
-          - { name: thin, lto: thin, cgu: 1, flags: '' }
-          - { name: fat-lld1, lto: fat, cgu: 1, flags: '-Clinker-plugin-lto -Clinker=rust-lld' }
-          - { name: fat-lld4, lto: fat, cgu: 1, flags: '-Clinker-plugin-lto -Clinker=rust-lld -Clink-arg=/opt:lldltopartitions=4' }
-          - { name: thin-lld, lto: thin, cgu: 1, flags: '-Clinker-plugin-lto -Clinker=rust-lld' }
-    name: windows ${{ matrix.name }}
+        prime: ['no', 'yes', 'no-again']
+    name: windows prime-${{ matrix.prime }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+          cache-bin: false
+      - name: Runner details
+        shell: pwsh
+        run: |
+          "RESULT cpu $((Get-CimInstance Win32_Processor).Name)"
+          $d = Get-MpComputerStatus -ErrorAction SilentlyContinue
+          "RESULT defender realtime=$($d.RealTimeProtectionEnabled) onaccess=$($d.OnAccessProtectionEnabled)"
+      - name: Build
+        shell: bash
+        run: |
+          build() { cargo rustc --locked --release -p diktant -- -Cllvm-args=-inline-threshold=100; }
+          du -sm target/release | sed 's/^/RESULT target MB /'
+          if [ "${{ matrix.prime }}" = yes ]; then SECONDS=0; find target/release -type f -print0 | xargs -0 -P 8 -n 40 cat > /dev/null; echo "RESULT prime ${SECONDS}s"; fi
+          SECONDS=0; build; echo "RESULT first ${SECONDS}s"
+          touch core/src/lib.rs windows/src/main.rs
+          SECONDS=0; build; echo "RESULT second ${SECONDS}s size $(stat -c %s target/release/Diktant.exe)"
+
+  lld:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        parts: [1, 4]
+    name: windows lld-${{ matrix.parts }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -35,14 +62,12 @@ jobs:
       - name: Build twice
         shell: bash
         env:
-          CARGO_PROFILE_RELEASE_LTO: ${{ matrix.lto }}
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ matrix.cgu }}
-          RUSTFLAGS: ${{ matrix.flags }}
+          RUSTFLAGS: -Clinker-plugin-lto -Clinker=rust-lld -Clink-arg=/opt:lldltopartitions=${{ matrix.parts }}
         run: |
-          build() { cargo rustc --locked --release -p diktant -- -Cllvm-args=-inline-threshold=100; }
+          build() { cargo rustc --locked --release --target x86_64-pc-windows-msvc -p diktant -- -Cllvm-args=-inline-threshold=100; }
           SECONDS=0; build; echo "RESULT cold ${SECONDS}s"
           touch core/src/lib.rs windows/src/main.rs
-          SECONDS=0; build; echo "RESULT warm ${SECONDS}s size $(stat -c %s target/release/Diktant.exe)"
+          SECONDS=0; build; echo "RESULT warm ${SECONDS}s size $(stat -c %s target/x86_64-pc-windows-msvc/release/Diktant.exe)"
 
   macos:
     runs-on: macos-15-intel
@@ -51,57 +76,19 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+          cache-bin: false
       - name: Time each part
         run: |
-          rustup target add aarch64-apple-darwin
+          SECONDS=0; rustup target add aarch64-apple-darwin; echo "RESULT rustup ${SECONDS}s"
           export CARGO_PROFILE_RELEASE_STRIP=false MACOSX_DEPLOYMENT_TARGET=14.0
-          T=aarch64-apple-darwin; G=target/gen; M="$RUNNER_TEMP/modules"; mkdir -p $G
-          SECONDS=0; cargo build --locked --release --target $T -p diktant-core; echo "RESULT core cold ${SECONDS}s"
-          SECONDS=0; cargo build --locked -p uniffi-bindgen; echo "RESULT bindgen cold ${SECONDS}s"
-          touch bindgen/main.rs; SECONDS=0; cargo build --locked -p uniffi-bindgen; echo "RESULT bindgen warm ${SECONDS}s"
-          SECONDS=0; cargo run -q -p uniffi-bindgen -- generate --library target/$T/release/libdiktant_core.dylib --language swift --no-format --out-dir $G; echo "RESULT generate ${SECONDS}s"
-          swift_build() {
-            local label=$1; shift; SECONDS=0
-            swiftc -O -wmo -swift-version 5 -target arm64-apple-macos14.0 -module-name Diktant "$@" \
-              -Xcc -fmodule-map-file="$G/diktant_coreFFI.modulemap" -I $G $G/diktant_core.swift macos/Sources/*.swift \
-              target/$T/release/libdiktant_core.a \
-              -framework AppKit -framework AVFoundation -framework Carbon -framework Security -framework SystemConfiguration \
-              -Xlinker -dead_strip -driver-time-compilation -o "$RUNNER_TEMP/app-$label" 2>&1 | tail -15
-            local took=$SECONDS; strip -x "$RUNNER_TEMP/app-$label"; echo "RESULT swift $label ${took}s size $(stat -f %z "$RUNNER_TEMP/app-$label")"
-          }
-          swift_build cold-cache -module-cache-path "$M"
-          swift_build warm-cache -module-cache-path "$M"
-          swift_build warm-threads4 -module-cache-path "$M" -num-threads 4
-          echo "RESULT module cache $(du -sm "$M" | cut -f1) MB, cpus $(sysctl -n hw.ncpu)"
-          SECONDS=0; cargo build --locked -p diktant-core; echo "RESULT host debug core ${SECONDS}s"
-
-  android:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '17'
-          cache-jdk: false
-      - name: Stable NDK on Linux
-        shell: pwsh
-        run: |
-          foreach ($f in 'android/core.ps1','android/native.ps1','android/app/build.gradle') { (Get-Content -Raw $f).Replace('29.0.14033849','29.0.14206865') | Set-Content -NoNewline $f }
-          Get-Content "$env:ANDROID_HOME/ndk/29.0.14206865/source.properties"
-          rustup target add aarch64-linux-android
-          pipx install "uv==0.13.12"
-          function Step($name, $block) { $s = Get-Date; & $block | Out-Host; if ($LASTEXITCODE) { throw "$name failed" }; "RESULT $name $([int]((Get-Date) - $s).TotalSeconds)s" }
-          Set-Location android
-          Step 'llama' { ./setup.ps1; ./native.ps1 -SkipCore }
-          Step 'core cold' { ./core.ps1 }
-          (Get-Item ../core/src/lib.rs).LastWriteTime = Get-Date
-          Step 'core warm' { ./core.ps1 }
-          Step 'apk cold' { ./gradlew --no-daemon --build-cache assembleRelease }
-          Remove-Item -Recurse -Force app/build
-          Step 'apk warm' { ./gradlew --no-daemon --build-cache assembleRelease }
-          "RESULT apk size $((Get-Item app/build/outputs/apk/release/app-release.apk).Length)"
-          Get-ChildItem app/src/main/jniLibs/arm64-v8a | ForEach-Object { "RESULT $($_.Name) $($_.Length)" }
+          T=aarch64-apple-darwin; G=target/gen; mkdir -p $G
+          SECONDS=0; cargo build --locked --release --target $T -p diktant-core; echo "RESULT core ${SECONDS}s"
+          ls -l target/$T/release/libdiktant_core.*
+          SECONDS=0; cargo build --locked -p uniffi-bindgen; echo "RESULT bindgen build ${SECONDS}s"
+          for i in 1 2; do SECONDS=0; target/debug/uniffi-bindgen generate --library target/$T/release/libdiktant_core.dylib --language swift --no-format --out-dir $G; echo "RESULT generate $i ${SECONDS}s"; done
+          SECONDS=0; target/debug/uniffi-bindgen generate --library target/$T/release/libdiktant_core.a --language swift --no-format --out-dir $G-a && echo "RESULT generate from .a ${SECONDS}s" || true
+          diff -r $G $G-a && echo "RESULT same bindings" || true
+          SECONDS=0; cargo rustc --locked --release --target $T -p diktant-core --lib --crate-type staticlib --config 'profile.release.lto="off"'; echo "RESULT staticlib only ${SECONDS}s"
