@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#f8f9f4">
   <link rel="canonical" href="https://diktant.apertso.com/">
   <link rel="icon" type="image/svg+xml" href="/mark.svg">
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/style.css?v=0.4.0">
   <script defer src="/demo.js"></script>
 </head>
 <body>
@@ -17,6 +17,7 @@
     <a class="brand" href="/"><img src="/mark.svg" width="36" height="36" alt="">Diktant</a>
     <nav aria-label="Main">
       <a class="how" href="/#how">How it works</a>
+      <a class="how" href="/#install">Install</a>
       <a href="/privacy">Privacy</a>
       <a class="repo" href="https://github.com/apertso/diktant">GitHub <span aria-hidden="true">↗</span></a>
     </nav>
@@ -27,11 +28,16 @@
         <p class="eyebrow"><span class="dot"></span> Open-source voice typing</p>
         <h1 id="headline">Write with<br><em>your voice.</em></h1>
         <p class="lead">Speak in the languages you use every day. Diktant types at your cursor, even when you switch languages mid-sentence.</p>
+        <div class="downloads" role="group" aria-label="Download Diktant">
+          <a class="primary" href="https://github.com/apertso/diktant/releases/download/v0.4.0/Diktant-0.4.0-windows.exe"><span>Download for</span> Windows</a>
+          <a class="primary" href="https://github.com/apertso/diktant/releases/download/v0.4.0/Diktant-0.4.0-macos.dmg"><span>Download for</span> macOS</a>
+          <a class="primary" href="https://github.com/apertso/diktant/releases/download/v0.4.0/Diktant-0.4.0-android.apk"><span>Download for</span> Android</a>
+        </div>
         <div class="actions">
-          <a class="primary" href="https://github.com/apertso/diktant/blob/main/BUILD.md">Build from source <span aria-hidden="true">↗</span></a>
+          <a href="#install">How to install</a>
           <a class="watch" href="/demo.gif" id="watch"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M10 8l6 4-6 4z" fill="currentColor"/></svg>Watch demo</a>
         </div>
-        <p class="platforms">Windows 10+ <span>·</span> Android 11+ <span>·</span> macOS 14+ <small>(early access)</small></p>
+        <p class="platforms">Free <span>·</span> Version 0.4.0 <span>·</span> Under 8 MB</p>
       </div>
       <figure class="preview" aria-label="Sample dictation">
         <figcaption><span>Dictation preview</span><span class="duration">00:04</span></figcaption>
@@ -70,7 +76,7 @@
         <div>
           <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 14v4m5-9v14m5-20v26m6-19v12m5-16v20m5-12v4"/></svg>
           <h3>Choose how to transcribe</h3>
-          <p>Run GigaAM offline or connect your own Microsoft Azure resource for more languages. With Azure, audio goes to Microsoft after you stop.</p>
+          <p>Dictate offline with GigaAM or Cohere Nano, or connect your own Microsoft Azure resource for more languages. With Azure, audio goes to Microsoft after you stop.</p>
         </div>
         <div>
           <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 6h22M4 13h13M4 20h8M15 28l1-5L26 13l4 4-10 10zM23 16l4 4"/></svg>
@@ -78,6 +84,30 @@
           <p>Keep the original transcript or use optional cleanup. Diktant inserts text into the active field and leaves sending to you.</p>
         </div>
       </div>
+    </section>
+    <section class="how-it-works" id="install">
+      <h2>Install Diktant</h2>
+      <div class="steps platforms-list">
+        <div>
+          <h3>Windows</h3>
+          <p class="needs">Windows 10 or later, 64-bit · 7.9 MB</p>
+          <p>Open the downloaded file. If Windows shows a warning, choose <b>More info</b>, then <b>Run anyway</b>.</p>
+          <a href="https://github.com/apertso/diktant/releases/download/v0.4.0/Diktant-0.4.0-windows.exe">Download .exe</a>
+        </div>
+        <div>
+          <h3>macOS <small>early access</small></h3>
+          <p class="needs">macOS 14 or later, Apple silicon · 3.5 MB</p>
+          <p>Open the disk image and drag Diktant to Applications. If macOS blocks it, go to System Settings, then <b>Privacy &amp; Security</b>, and choose <b>Open Anyway</b>.</p>
+          <a href="https://github.com/apertso/diktant/releases/download/v0.4.0/Diktant-0.4.0-macos.dmg">Download .dmg</a>
+        </div>
+        <div>
+          <h3>Android</h3>
+          <p class="needs">Android 11 or later, 64-bit ARM · 5.6 MB</p>
+          <p>Open the downloaded file and allow your browser to install apps when Android asks.</p>
+          <a href="https://github.com/apertso/diktant/releases/download/v0.4.0/Diktant-0.4.0-android.apk">Download .apk</a>
+        </div>
+      </div>
+      <p class="note">You may see a warning because Diktant isn’t signed with a paid Windows or Apple certificate, and the Android app isn’t on Google Play. Offline speech models download separately. See <a href="https://github.com/apertso/diktant/releases/latest">checksums and the latest release</a> or <a href="https://github.com/apertso/diktant/blob/main/BUILD.md">build from source</a>.</p>
     </section>
     <section class="sync">
       <div>

@@ -34,7 +34,7 @@ nav a[aria-current] { text-decoration: underline; }
 .brand { gap: 10px; font-size: 1.55rem; font-weight: 700; letter-spacing: -.055em; }
 .repo { border: 1px solid #becac1; border-radius: 999px; height: 42px; padding: 0 18px; gap: .6em; }
 .repo:hover { border-color: var(--green); }
-.repo span, .primary span { font-size: 1.22em; line-height: 1; }
+.repo span { font-size: 1.22em; line-height: 1; }
 .hero {
   display: grid;
   grid-template-columns: .95fr 1.05fr;
@@ -52,8 +52,10 @@ nav a[aria-current] { text-decoration: underline; }
 h1 { font-size: clamp(4rem, 6.96vw, 6.2rem); line-height: .98; letter-spacing: -.06em; margin: .28em 0; }
 h1 em { font: italic 1.065em/.99 Georgia, "Times New Roman", serif; letter-spacing: -.065em; color: var(--green); }
 .lead { font-size: clamp(1.05rem, 1.44vw, 1.24rem); max-width: 26em; color: var(--text); letter-spacing: -.017em; }
-.actions { margin: 2rem 0 1.1rem; gap: clamp(16px, 2.3vw, 32px); font-size: .96rem; font-weight: 600; }
-.primary { border-radius: 999px; background: var(--ink); color: white; padding: 15px 25px; gap: 16px; }
+.actions { margin: 1.3rem 0 1.1rem; gap: clamp(16px, 2.3vw, 32px); font-size: .96rem; font-weight: 600; }
+.downloads { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 2rem; }
+.primary { flex-direction: column; border-radius: 18px; background: var(--ink); color: white; padding: 12px 10px 13px; font-weight: 600; line-height: 1.35; text-decoration: none; }
+.primary span { font-size: .74rem; font-weight: 400; color: #c5ddcf; }
 .primary:hover { color: white; background: var(--green); }
 .watch { gap: 8px; }
 .watch svg, .steps svg, .replay svg {
@@ -97,6 +99,12 @@ h2 { font-size: clamp(1.9rem, 3vw, 2.6rem); letter-spacing: -.057em; line-height
 .steps svg { width: 33px; height: 33px; stroke-width: 2; color: var(--green); }
 h3 { font-size: 1.2rem; letter-spacing: -.035em; margin: .65rem 0 .45rem; }
 .steps p, .sync p:not(.eyebrow), .document p { color: var(--text); }
+.platforms-list > div { display: flex; flex-direction: column; align-items: start; }
+.platforms-list h3 { margin-top: 0; }
+.platforms-list small { font-size: .78rem; font-weight: 400; letter-spacing: 0; color: var(--text); margin-left: 4px; }
+.steps .needs { font-size: .84rem; margin-bottom: .7rem; }
+.platforms-list a { margin-top: auto; padding-top: .9rem; font-weight: 600; color: #145a40; }
+.note { margin-top: 36px; max-width: 52em; font-size: .9rem; color: var(--text); }
 .sync { display: grid; grid-template-columns: 2fr 3fr; gap: 10%; padding: 5%; border-radius: 28px; background: #e3f2e6; }
 .sync h2 { margin-top: 16px; max-width: 10em; }
 .sync p + p { margin: .8rem 0; }
@@ -142,6 +150,7 @@ dialog img { display: block; width: 100%; height: auto; border-radius: 10px; }
   .steps > div { display: grid; grid-template-columns: 34px 1fr; gap: 5px 16px; }
   h3 { margin: 0; }
   .steps p { grid-column: 2; }
+  .steps.platforms-list > div { display: flex; gap: 0; }
   .sync { padding: 30px 26px; gap: 16px; }
   .sync h2 { max-width: none; margin-top: 12px; }
   footer { margin-top: 48px; flex-direction: column; gap: 20px; }
@@ -150,8 +159,9 @@ dialog img { display: block; width: 100%; height: auto; border-radius: 10px; }
   .wrap { width: 90%; }
   h1 { font-size: clamp(3.35rem, 14vw, 4.7rem); }
   .lead { font-size: 1rem; }
-  .actions { font-size: .86rem; margin-block: 24px 16px; gap: 18px; }
-  .primary { padding: 13px 17px; gap: 10px; }
+  .actions { font-size: .86rem; margin-block: 18px 16px; gap: 18px; }
+  .downloads { gap: 8px; margin-top: 24px; }
+  .primary { padding: 11px 6px 12px; font-size: .92rem; }
   .watch { gap: 6px; }
   .platforms { font-size: .72rem; }
   .platforms span { margin-inline: .15rem; }
@@ -165,7 +175,7 @@ dialog img { display: block; width: 100%; height: auto; border-radius: 10px; }
   footer nav { font-size: .78rem; }
 }
 @media (max-width: 370px) {
-  .actions { flex-direction: column; }
+  .actions { flex-wrap: wrap; justify-content: center; }
   .languages button { padding-inline: 7px; font-size: .71rem; }
   .preview { padding: 18px; }
   footer nav { gap: 10px; }
