@@ -28,39 +28,17 @@ jobs:
       - name: Build
         shell: bash
         env:
-          RUSTC_BOOTSTRAP: 1
+          CARGO_LOG: cargo::core::compiler::fingerprint=info
         run: |
           units() { python - <<'PY'
           import re,glob,json,os
           f=max(glob.glob('target/cargo-timings/cargo-timing-*.html'),key=os.path.getmtime)
           d=json.loads(re.search(r'UNIT_DATA = (\[.*?\]);',open(f,encoding='utf-8').read(),re.S).group(1))
-          for u in sorted(d,key=lambda u:-u['duration'])[:8]: print('RESULT unit',u['name'],u.get('target'),u.get('mode'),'start',u['start'],'took',u['duration'])
+          for u in sorted(d,key=lambda u:u['start']): print('RESULT unit',u['name'],u.get('target'),u.get('mode'),'start',u['start'],'took',u['duration'])
           PY
           }
-          build() { cargo rustc --locked --release --timings -p diktant -- -Cllvm-args=-inline-threshold=100 -Ztime-passes 2>&1 | tee log.txt | grep -v '^time:' ; grep -E '^time: +([5-9]|[0-9]{2,})\.' log.txt | sed 's/^/RESULT /'; units; }
+          build() { cargo rustc --locked --release --timings -p diktant -- -Cllvm-args=-inline-threshold=100 2>&1 | tee log.txt | grep -v fingerprint; grep -E 'dirty|stale' log.txt | cut -c1-400 | head -8 | sed 's/^/RESULT /'; units; }
+          SECONDS=0; cargo metadata --locked --format-version 1 > /dev/null; echo "RESULT metadata ${SECONDS}s"
           SECONDS=0; build; echo "RESULT first ${SECONDS}s"
           touch core/src/lib.rs windows/src/main.rs
           SECONDS=0; build; echo "RESULT second ${SECONDS}s"
-
-  macos:
-    runs-on: macos-15-intel
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: false
-          cache-bin: false
-      - name: Core with more codegen units
-        run: |
-          rustup target add aarch64-apple-darwin
-          export CARGO_PROFILE_RELEASE_STRIP=false MACOSX_DEPLOYMENT_TARGET=14.0
-          T=aarch64-apple-darwin
-          for n in 1 4 16; do
-            touch core/src/lib.rs; SECONDS=0
-            cargo build --locked --release --target $T -p diktant-core --config "profile.release.package.diktant-core.codegen-units=$n"
-            took=$SECONDS; cp target/$T/release/libdiktant_core.dylib /tmp/c.dylib; strip -x /tmp/c.dylib
-            echo "RESULT core units=$n ${took}s dylib $(stat -f %z /tmp/c.dylib)"
-          done
