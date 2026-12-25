@@ -31,9 +31,20 @@ enum Paths {
     }
 }
 
-/// Generic passwords in the login keychain.
+/// All credentials share one generic password in the login keychain. macOS may ask for the login
+/// password for every entry after an update, so separate entries would mean separate prompts.
 enum Keychain {
     static let service = "Diktant"
+    private static let entry = "credentials"
+    /// Accounts that earlier versions stored as separate entries.
+    private static let separate = ["azure", "groq", "google-sync"]
+
+    // Read once per launch: sync needs the keys every minute, and "Allow" covers a single read.
+    // The lock also stops two threads from asking together.
+    private static let lock = NSLock()
+    private static var credentials: [String: String]?
+    private static var moving: [String: String] = [:]
+    private static var refused = false
 
     static func read(_ account: String) -> String? {
         try? saved(account)
@@ -41,45 +52,99 @@ enum Keychain {
 
     // A locked Keychain must never look like an explicit deletion during sync.
     static func saved(_ account: String) throws -> String? {
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                                kSecAttrAccount as String: account, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        lock.lock()
+        defer { lock.unlock() }
+        return try load()[account]
+    }
+
+    @discardableResult static func write(_ account: String, _ value: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var all = try? load() else { return false }
+        all[account] = value
+        guard store(all) else { return false }
+        // The separate copy is out of date now, and is never read again.
+        _ = removeSeparate(account)
+        return true
+    }
+
+    @discardableResult static func delete(_ account: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var all = try? load(), removeSeparate(account) else { return false }
+        all[account] = nil
+        // Keep the entry even when empty, so older separate entries are not imported again.
+        return store(all)
+    }
+
+    private static func load() throws -> [String: String] {
+        if let credentials { return credentials }
+        // Do not ask again and again after the user said no.
+        if refused { throw Failure("Keychain access was denied. Restart Diktant and choose Always Allow.") }
+        if let data = try item(entry) {
+            guard let all = try? JSONDecoder().decode([String: String].self, from: data) else {
+                throw Failure("Couldn’t read the saved keys in Keychain.")
+            }
+            credentials = all
+            return all
+        }
+        // Import the separate entries only once all of them could be read. They stay in Keychain
+        // until their key changes, so an earlier version still works.
+        for account in separate where moving[account] == nil {
+            guard let data = try item(account) else { continue }
+            guard let value = String(data: data, encoding: .utf8), !value.isEmpty else {
+                throw Failure("Couldn’t read the saved keys in Keychain.")
+            }
+            moving[account] = value
+        }
+        if moving.isEmpty { credentials = [:] }
+        else if !store(moving) { throw Failure("Couldn’t update Keychain. Unlock it and try again.") }
+        return moving
+    }
+
+    private static func query(_ account: String, _ service: String = service) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
+    }
+
+    private static func item(_ account: String) throws -> Data? {
+        var q = query(account)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
         var status = SecItemCopyMatching(q as CFDictionary, &out)
         if status == errSecItemNotFound {
             // Migrate the service in place, keeping the key material in Keychain.
-            let old = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Paths.legacyName,
-                       kSecAttrAccount as String: account] as [String: Any]
-            let moved = SecItemUpdate(old as CFDictionary, [kSecAttrService as String: service] as CFDictionary)
+            let moved = SecItemUpdate(query(account, Paths.legacyName) as CFDictionary, [kSecAttrService as String: service] as CFDictionary)
             if moved == errSecItemNotFound { return nil }
-            guard moved == errSecSuccess else { throw Failure("Couldn’t migrate Keychain. Unlock it and try again.") }
-            status = SecItemCopyMatching(q as CFDictionary, &out)
+            status = moved == errSecSuccess ? SecItemCopyMatching(q as CFDictionary, &out) : moved
         }
         if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let d = out as? Data, let value = String(data: d, encoding: .utf8), !value.isEmpty else {
+        if status == errSecUserCanceled || status == errSecAuthFailed { refused = true }
+        guard status == errSecSuccess, let data = out as? Data else {
             throw Failure("Couldn’t read Keychain. Unlock it and try again.")
         }
-        return value
+        return data
     }
 
-    @discardableResult static func write(_ account: String, _ value: String) -> Bool {
-        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                                kSecAttrAccount as String: account]
-        let data = [kSecValueData as String: Data(value.utf8)]
-        let result = SecItemUpdate(q as CFDictionary, data as CFDictionary)
-        if result != errSecItemNotFound { return result == errSecSuccess }
-        q[kSecValueData as String] = Data(value.utf8)
-        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
+    private static func store(_ all: [String: String]) -> Bool {
+        guard let data = try? JSONEncoder().encode(all) else { return false }
+        var q = query(entry)
+        var status = SecItemUpdate(q as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecItemNotFound {
+            q[kSecValueData as String] = data
+            q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            status = SecItemAdd(q as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else { return false }
+        credentials = all
+        return true
     }
 
-    @discardableResult static func delete(_ account: String) -> Bool {
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
-        var old = q
-        old[kSecAttrService as String] = Paths.legacyName
-        let removed = SecItemDelete(old as CFDictionary)
-        guard removed == errSecSuccess || removed == errSecItemNotFound else { return false }
-        let result = SecItemDelete(q as CFDictionary)
-        return result == errSecSuccess || result == errSecItemNotFound
+    private static func removeSeparate(_ account: String) -> Bool {
+        [Paths.legacyName, service].allSatisfy {
+            let status = SecItemDelete(query(account, $0) as CFDictionary)
+            return status == errSecSuccess || status == errSecItemNotFound
+        }
     }
 
     /// Saved credential first, then the environment (never synced).
