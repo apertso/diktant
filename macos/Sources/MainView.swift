@@ -230,7 +230,9 @@ struct HomePage: View {
 
     private var list: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
+            // Not lazy: with rows of varying height, SwiftUI could re-estimate a lazy list forever
+            // and hang the app. The history has at most 40 rows.
+            VStack(alignment: .leading, spacing: 0) {
                 if let failed = app.failed { failedRow(failed) }
                 ForEach(app.history) { entry in EntryRow(app: app, entry: entry) }
             }
