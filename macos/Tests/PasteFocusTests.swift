@@ -1,5 +1,6 @@
 // swiftc macos/Sources/PasteFocus.swift macos/Tests/PasteFocusTests.swift -o target/paste-tests && target/paste-tests
 import ApplicationServices
+import Foundation
 
 private final class Node: PasteElement {
     let role: String
@@ -9,6 +10,7 @@ private final class Node: PasteElement {
     var secure = false
     var settable: String?
     var roleQueried = false
+    var onWritable: (() -> Void)?
 
     init(_ role: String, settable: String? = nil) {
         self.role = role
@@ -34,7 +36,10 @@ private final class Node: PasteElement {
         }
     }
 
-    func writable(_ name: String) -> Bool { name == settable }
+    func writable(_ name: String) -> Bool {
+        onWritable?()
+        return name == settable
+    }
 }
 
 @main
@@ -53,6 +58,12 @@ enum PasteFocusTests {
 
         let ready = PasteFocus(app)
         precondition(ready.issue(in: app, canFollow: false) == nil)
+        editor.onWritable = { app.window = Node(kAXWindowRole) }
+        precondition(ready.issue(in: app, canFollow: true) == "Window changed")
+        app.window = window
+        editor.onWritable = { app.field = Node(kAXGroupRole) }
+        precondition(ready.issue(in: app, canFollow: true) == "Text field changed")
+        editor.onWritable = nil
         app.field = Node(kAXTextFieldRole, settable: kAXSelectedTextAttribute)
         precondition(ready.issue(in: app, canFollow: false) != nil)
         precondition(ready.issue(in: app, canFollow: true) == nil)

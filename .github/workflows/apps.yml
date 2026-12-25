@@ -228,6 +228,10 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           key: debug-bindings
           cache-bin: false
+      - name: Test paste focus
+        run: |
+          swiftc -swift-version 5 macos/Sources/PasteFocus.swift macos/Tests/PasteFocusTests.swift -o "$RUNNER_TEMP/paste-tests"
+          "$RUNNER_TEMP/paste-tests"
       - name: Signing certificate (optional)
         if: env.HAS_CERT == 'true'
         env:

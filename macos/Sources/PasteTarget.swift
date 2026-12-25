@@ -52,6 +52,6 @@ final class PasteTarget {
         guard let focus else { return "Couldn’t verify focus at start" }
         if let issue = focus.issue(in: app, canFollow: input != nil && !touched) { return issue }
         // A busy app can take time to answer accessibility queries.
-        return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid ? nil : "App changed"
+        return !leftApp && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid ? nil : "App changed"
     }
 }

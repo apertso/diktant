@@ -25,14 +25,16 @@ internal object History {
     val items = ArrayList<Entry>()
     var changed: (() -> Unit)? = null
 
-    fun add(draft: Draft): Entry {
+    fun add(draft: Draft, deliveryIssue: String? = null): Entry {
         // The last failed request can still be retried after a successful dictation.
         if (draft.retryAzure) {
             items.filter { it.failed }.forEach { it.forgetAudio() }
             items.removeAll { it.failed }
         }
         if (draft.text.isNotEmpty()) items.filterNot { it.failed }.forEach { it.forgetAudio() }
-        val entry = Entry(draft.raw, draft.text, draft.issue, draft.audio, draft.retryAzure)
+        val issue = listOfNotNull(deliveryIssue?.let { "Not inserted · $it" }, draft.issue.takeIf { it.isNotEmpty() })
+            .joinToString(" · ")
+        val entry = Entry(draft.raw, draft.text, issue, draft.audio, draft.retryAzure)
         items.add(0, entry)
         while (items.size > 40) items.removeAt(items.lastIndex).forgetAudio()
         changed?.invoke()

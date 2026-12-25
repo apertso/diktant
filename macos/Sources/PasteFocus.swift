@@ -1,4 +1,5 @@
 import ApplicationServices
+import Foundation
 
 /// Only inspect accessibility metadata. In particular, never read the field's value or selection.
 protocol PasteElement: Equatable {
@@ -43,8 +44,12 @@ struct PasteFocus<Element: PasteElement> {
         guard let window, let current = app.element(kAXFocusedWindowAttribute) else { return "Couldn’t verify the window" }
         guard window == current else { return "Window changed" }
         guard let last = Self.editor(app) else { return "No writable text field in focus" }
-        if initial == last || canFollow { return nil }
-        return "Text field changed"
+        guard initial == last || canFollow else { return "Text field changed" }
+        // An app can change focus while answering the writability queries.
+        // Never follow a second change without checking the new editor.
+        guard app.element(kAXFocusedUIElementAttribute) == last else { return "Text field changed" }
+        guard let finalWindow = app.element(kAXFocusedWindowAttribute) else { return "Couldn’t verify the window" }
+        return finalWindow == window ? nil : "Window changed"
     }
 
     private static func editor(_ app: Element) -> Element? {

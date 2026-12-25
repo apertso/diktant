@@ -54,12 +54,15 @@ internal class Recognition(context: Context) {
         cipher.doFinal(data, 12, data.size - 12).decodeToString()
     }.getOrNull()
 
-    private fun saved(): Pair<String, String>? {
+    // Snapshot the account at Start. Android Keystore can unlock the key in
+    // parallel with opening the microphone, without caching it between takes.
+    private fun savedKey(): () -> Pair<String, String>? {
         val name = resource
-        return prefs.getString("key", null)?.let { decrypt(name, it) }?.let { name to it }
+        val encrypted = prefs.getString("key", null)
+        return { encrypted?.let { decrypt(name, it) }?.let { name to it } }
     }
 
-    fun credentials() = if (configured) saved() else null
+    fun prepareCredentials() = Engine.cloud.submit<Pair<String, String>?>(savedKey())
 
     /** Whole-word replacements applied after editing. */
     var dictionary: Map<String, String>
@@ -131,7 +134,7 @@ internal class Recognition(context: Context) {
     fun signOut() = prefs.edit().remove("sync").commit()
 
     fun syncData(state: String?): SyncData {
-        val azure = saved()?.let { (name, key) -> AzureCredential(name, key) }
+        val azure = savedKey().invoke()?.let { (name, key) -> AzureCredential(name, key) }
         // An unreadable key must not look like a deleted key to other devices.
         check(azure != null || !prefs.contains("key")) { "Couldn’t read the saved Azure key. Enter it again." }
         val data = googlePhoneData(state, azure, enabled, dictionary)

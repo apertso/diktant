@@ -14,7 +14,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetGUIThr
 const CF_UNICODETEXT: u32 = 13;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Focus { window: usize, focus: usize, caret: Option<(usize, i32, i32)> }
+pub struct Focus { pid: u32, window: usize, focus: usize, caret: Option<(usize, i32, i32)> }
 
 pub fn focus() -> Option<Focus> {
     unsafe {
@@ -22,12 +22,47 @@ pub fn focus() -> Option<Focus> {
         if hwnd.is_null() { return None; }
         let mut pid = 0;
         let tid = GetWindowThreadProcessId(hwnd, &mut pid);
-        if pid == GetCurrentProcessId() { return None; }
+        if tid == 0 || pid == GetCurrentProcessId() { return None; }
         let mut gui: GUITHREADINFO = zeroed();
         gui.cbSize = size_of::<GUITHREADINFO>() as u32;
-        if GetGUIThreadInfo(tid, &mut gui) == 0 || gui.hwndFocus.is_null() || !gui.hwndMenuOwner.is_null() { return None; }
+        if GetGUIThreadInfo(tid, &mut gui) == 0 || !gui.hwndMenuOwner.is_null() { return None; }
         let caret = (!gui.hwndCaret.is_null()).then(|| (gui.hwndCaret as usize, gui.rcCaret.left, gui.rcCaret.top));
-        Some(Focus { window: hwnd as usize, focus: gui.hwndFocus as usize, caret })
+        Some(Focus { pid, window: hwnd as usize, focus: gui.hwndFocus as usize, caret })
+    }
+}
+
+/// A page may attach its editor late or move its caret during layout. Follow
+/// that only while the same window stays in front and the user hasn't intervened.
+pub struct PasteTarget {
+    pub current: Option<Focus>,
+    pub issue: Option<&'static str>,
+    pub touched: bool,
+    moved: Option<&'static str>,
+}
+
+impl PasteTarget {
+    pub fn new(origin: Option<Focus>) -> Self {
+        Self { current: origin, issue: origin.is_none().then_some("Could not verify the window at start"),
+            touched: false, moved: None }
+    }
+
+    /// A change invalidates any asynchronous inspection of the previous focus.
+    pub fn observe(&mut self, current: Option<Focus>, touched: bool) -> bool {
+        self.touched |= touched;
+        let previous = self.current;
+        self.current = current;
+        if self.issue.is_none() {
+            match (previous, current) {
+                (Some(a), Some(b)) if a.pid != b.pid => self.issue = Some("App changed"),
+                (Some(a), Some(b)) if a.window != b.window => self.issue = Some("Window changed"),
+                (Some(a), Some(b)) if a.focus != b.focus => self.moved = Some("Text field changed"),
+                (Some(a), Some(b)) if a.caret != b.caret => self.moved = Some("Cursor moved"),
+                (_, None) => self.issue = Some("Could not verify the window"),
+                _ => {}
+            }
+            if self.touched && self.issue.is_none() { self.issue = self.moved; }
+        }
+        previous != current
     }
 }
 
@@ -57,11 +92,11 @@ pub fn touched(shortcut: u16) -> bool {
 /// The field to paste into. While loading, a page can replace the field that had focus or focus
 /// one late. Follow it only if the user touched nothing, so a move they made is never guessed at.
 pub fn destination<T: PartialEq>(initial: Option<T>, last: Option<T>, touched: bool) -> Result<T, &'static str> {
-    let last = last.ok_or("Could not verify the input before paste")?;
+    let last = last.ok_or("No verified writable text field in focus")?;
     match initial {
         Some(field) if field == last => Ok(last),
         _ if !touched => Ok(last),
-        Some(_) => Err("Editor changed"),
+        Some(_) => Err("Text field changed"),
         None => Err("Could not verify the input at recording start"),
     }
 }
@@ -109,13 +144,14 @@ fn read_once(automation: &windows::Win32::UI::Accessibility::IUIAutomation, expe
                 return Ok(Read::No);
             }
             let kind = item.CurrentControlType()?;
-            if !item.CurrentHasKeyboardFocus()?.as_bool() || kind == UIA_PaneControlTypeId || kind == UIA_WindowControlTypeId {
+            if expected.focus == 0 || !item.CurrentHasKeyboardFocus()?.as_bool() {
                 return Ok(Read::Pending);
             }
             if kind != UIA_EditControlTypeId && kind != UIA_DocumentControlTypeId && kind != UIA_ComboBoxControlTypeId {
-                return Ok(Read::No);
+                return Ok(Read::Pending);
             }
-            let read_only = bool::try_from(&item.GetCurrentPropertyValue(UIA_ValueIsReadOnlyPropertyId)?).ok();
+            // UIA's default false for an unsupported property is not evidence that a document is writable.
+            let read_only = bool::try_from(&item.GetCurrentPropertyValueEx(UIA_ValueIsReadOnlyPropertyId, true)?).ok();
             if kind == UIA_DocumentControlTypeId && read_only != Some(false) {
                 if read_only == Some(true) { return Ok(Read::Pending); }
                 // A browser page is also a Document. Require an editable selection.
@@ -141,7 +177,7 @@ fn read_once(automation: &windows::Win32::UI::Accessibility::IUIAutomation, expe
     r.unwrap_or(Read::Pending)
 }
 
-type Request = (Focus, Sender<Option<Field>>);
+type Request = (Focus, bool, Sender<Option<Field>>);
 
 /// UI Automation runs on its own MTA thread, never in the window message loop.
 pub struct Inspector { tx: Sender<Request> }
@@ -154,10 +190,16 @@ impl Inspector {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let automation: Option<windows::Win32::UI::Accessibility::IUIAutomation> =
                 CoCreateInstance(&windows::Win32::UI::Accessibility::CUIAutomation, None, CLSCTX_INPROC_SERVER).ok();
-            for (expected, reply) in rx {
+            for (expected, starting, reply) in rx {
                 let deadline = Instant::now() + Duration::from_millis(160);
                 let mut result = None;
                 if let Some(a) = &automation {
+                    if starting {
+                        // Ask for the window's accessibility tree while recording,
+                        // even if the embedded editor hasn't acquired focus yet.
+                        let hwnd = windows::Win32::Foundation::HWND(expected.window as _);
+                        if let Ok(root) = a.ElementFromHandle(hwnd) { let _ = root.CurrentControlType(); }
+                    }
                     // Electron can briefly expose the containing document while focus settles.
                     while focus() == Some(expected) {
                         match read_once(a, expected) {
@@ -176,10 +218,10 @@ impl Inspector {
         Inspector { tx }
     }
 
-    pub fn inspect(&self, expected: Option<Focus>) -> Receiver<Option<Field>> {
+    pub fn inspect(&self, expected: Option<Focus>, starting: bool) -> Receiver<Option<Field>> {
         let (tx, rx) = channel();
         match expected {
-            Some(f) => { let _ = self.tx.send((f, tx)); }
+            Some(f) => { let _ = self.tx.send((f, starting, tx)); }
             None => { let _ = tx.send(None); }
         }
         rx
@@ -323,6 +365,40 @@ mod tests {
         assert_eq!(shortcut(terminal, || Some("Code.exe".into())), Shortcut::Standard);
         assert_eq!(shortcut(terminal, || None), Shortcut::Standard);
         assert!(process_name(std::process::id()).is_some());
+    }
+
+    #[test]
+    fn late_editor_and_layout_changes_require_an_untouched_window() {
+        let window = Focus { pid: 7, window: 10, focus: 0, caret: None };
+        let field = Focus { focus: 11, caret: Some((11, 0, 0)), ..window };
+        let moved = Focus { caret: Some((11, 3, 5)), ..field };
+        let mut target = PasteTarget::new(Some(window));
+        assert!(target.observe(Some(field), false));
+        assert!(target.observe(Some(moved), false));
+        assert_eq!(target.issue, None);
+        assert_eq!(target.current, Some(moved));
+        assert!(!target.observe(Some(moved), true));
+        assert!(target.issue.is_some());
+        for (next, reason) in [(window, "Text field changed"), (moved, "Cursor moved")] {
+            let mut target = PasteTarget::new(Some(field));
+            target.observe(Some(next), true);
+            target.observe(Some(field), false);
+            assert_eq!(target.issue, Some(reason));
+        }
+    }
+
+    #[test]
+    fn leaving_the_window_blocks_paste_even_if_focus_returns() {
+        let field = Focus { pid: 7, window: 10, focus: 11, caret: None };
+        for next in [None, Some(Focus { window: 20, ..field }), Some(Focus { pid: 8, ..field })] {
+            let mut target = PasteTarget::new(Some(field));
+            target.observe(next, false);
+            target.observe(Some(field), false);
+            assert!(target.issue.is_some());
+        }
+        let mut unknown = PasteTarget::new(None);
+        unknown.observe(Some(field), false);
+        assert!(unknown.issue.is_some());
     }
 
     #[test]

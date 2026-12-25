@@ -109,7 +109,8 @@ private const val LOCAL_BUDGET_MS = 4000L
  */
 internal class Take(private val recognition: Recognition? = null, private val preview: (String) -> Unit = {}) : Closeable {
     private val configured = recognition?.configured == true
-    private val azure = recognition?.credentials()
+    private val credentials = if (configured) recognition?.prepareCredentials() else null
+    private val azure by lazy(LazyThreadSafetyMode.NONE) { credentials?.get() }
     private var dictation: Dictation? = null
     private val waiting = ArrayList<ShortArray>()
     private val cleanup = recognition?.cleanup.orEmpty()

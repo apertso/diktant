@@ -58,6 +58,10 @@ impl Draft {
             .then_some(result.text.as_str())
     }
 
+    pub fn rejected(&self) -> Option<&str> {
+        self.reply.get()?.edit.rejected.as_deref()
+    }
+
     pub fn timings(&self) -> serde_json::Value {
         let ms = |at: Instant| at.duration_since(self.stopped).as_millis();
         let reply = self.reply.get();
@@ -167,7 +171,53 @@ mod tests {
     }
 
     fn changed(text: &str) -> Edited {
-        Edited { text: text.into(), issue: String::new(), changed: true }
+        Edited { text: text.into(), changed: true, ..Default::default() }
+    }
+
+    #[test]
+    #[ignore = "sends synthetic dictations to Groq with the configured Windows key"]
+    fn groq_question_intent() {
+        let (key, _) = crate::store::groq_key().expect("Groq key required");
+        let cases = [
+            ("The ranger explained why the trail was closed?", "The ranger explained why the trail was closed."),
+            ("Я выяснил, когда откроется каток?", "Я выяснил, когда откроется каток."),
+            ("I packed the lantern? And the spare batteries.", "I packed the lantern and the spare batteries."),
+            ("Мы посадили? Сирень вдоль забора.", "Мы посадили сирень вдоль забора."),
+            ("Which platform does the night train leave from.", "Which platform does the night train leave from?"),
+            ("Когда начнётся репетиция.", "Когда начнётся репетиция?"),
+            ("Can you, um, can you check whether the tickets are refundable? Please don't cancel them.",
+             "Can you check whether the tickets are refundable? Please don't cancel them."),
+            ("Скажи, скажи, пожалуйста, есть ли места у окна? Пока ничего не бронируй.",
+             "Скажи, пожалуйста, есть ли места у окна? Пока ничего не бронируй."),
+            ("Could you bring the blue folder?", "Could you bring the blue folder?"),
+            ("Ты забрал посылку?", "Ты забрал посылку?"),
+            ("The gate is open?", "The gate is open?"),
+            ("Ужин готов?", "Ужин готов?"),
+            ("The gate is open.", "The gate is open."),
+            ("Ужин готов.", "Ужин готов."),
+            ("Please find out whether the pool is open.", "Please find out whether the pool is open."),
+            ("Я знаю, где лежат ключи.", "Я знаю, где лежат ключи."),
+            ("The courier said? The parcel would arrive tomorrow.", "The courier said the parcel would arrive tomorrow."),
+            ("Мне сообщили? Что автобус задержится на 10 минут.", "Мне сообщили, что автобус задержится на 10 минут."),
+            ("Do we need a permit. If so, where can we get one?", "Do we need a permit? If so, where can we get one?"),
+            ("Нужен ли нам пропуск. Если да, где его получить?", "Нужен ли нам пропуск? Если да, где его получить?"),
+            ("You're taking the last shift?", "You're taking the last shift?"),
+            ("Вы уже в пути?", "Вы уже в пути?"),
+            ("I asked if the room was available.", "I asked if the room was available."),
+            ("Проверь, пожалуйста, осталась ли мука.", "Проверь, пожалуйста, осталась ли мука."),
+        ];
+        let mut failures = 0;
+        for (input, expected) in cases {
+            let start = Instant::now();
+            let result = editing::edit(input, Editor::Groq, Some(&key), Some(start + REVIEW_LIMIT));
+            let ok = result.issue.is_empty() && result.text == expected;
+            if !ok { failures += 1; }
+            let outcome = if !result.issue.is_empty() { &result.issue[..] }
+                else if result.changed { "edited" } else { "unchanged" };
+            println!("{outcome} {} ms | {input} -> {}", start.elapsed().as_millis(), result.text);
+            if !ok { println!("Expected: {expected}"); }
+        }
+        assert_eq!(failures, 0);
     }
 
     #[test]
@@ -183,6 +233,7 @@ mod tests {
         assert_eq!(draft.original, input);
         assert_eq!(draft.text, "Open the Atlas.");
         assert_eq!(draft.suggestion(), None);
+        assert_eq!(draft.rejected(), None);
         assert_eq!(draft.timings()["editor_outcome"], "edited");
         assert_eq!(draft.timings()["missed_deadline"], false);
         assert!(draft.timings()["stop_to_paste_ms"].is_null());
@@ -203,7 +254,7 @@ mod tests {
         for (original, text, issue, outcome) in cases {
             let (tx, _) = mpsc::channel();
             let draft = finish_with(transcript(original, Duration::ZERO), settings(), &tx, move |_, _, _|
-                Edited { text: text.into(), issue: issue.into(), changed: text != original });
+                Edited { text: text.into(), issue: issue.into(), changed: text != original, ..Default::default() });
             assert_eq!(draft.original, original);
             assert_eq!(draft.text, text);
             assert_eq!(draft.timings()["editor_outcome"], outcome);
@@ -264,11 +315,13 @@ mod tests {
                                  ("", "unchanged")] {
             let (tx, events) = mpsc::channel();
             let draft = finish_with(transcript("Нужно 5 карт.", auto_limit("Нужно 5 карт.")), settings(), &tx, move |s, _, _| {
-                Edited { text: s.into(), issue: issue.into(), changed: false }
+                let rejected = (outcome == "rejected").then(|| "Нужно 6 карт.".to_string());
+                Edited { text: s.into(), issue: issue.into(), rejected, ..Default::default() }
             });
             assert!(matches!(events.recv_timeout(Duration::from_secs(2)), Ok(Event::ReviewReady)));
             assert_eq!(draft.text, draft.original);
             assert_eq!(draft.suggestion(), None);
+            assert_eq!(draft.rejected(), (outcome == "rejected").then_some("Нужно 6 карт."));
             let timings = draft.timings();
             assert_eq!(timings["editor_outcome"], outcome);
             assert_eq!(timings["editor_budget_ms"], 0);

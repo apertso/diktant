@@ -27,6 +27,10 @@ pub struct Azure {
     key: String,
 }
 
+fn recognition_timeout(samples: usize) -> Duration {
+    Duration::from_secs_f64(samples as f64 / RATE as f64 / 45.0).max(Duration::from_secs(1))
+}
+
 impl Azure {
     pub fn new(resource: &str, key: String) -> Option<Self> {
         if key.is_empty() || !key.bytes().all(|c| c.is_ascii_graphic()) { return None; }
@@ -44,7 +48,7 @@ impl Azure {
         SystemRandom::new().fill(&mut bytes).map_err(|_| "Azure unavailable")?;
         let boundary = net::hex(&bytes);
         let body = multipart(&boundary, pcm);
-        let timeout = Duration::from_secs_f64((pcm.len() as f64 / RATE as f64 / 45.).max(0.75));
+        let timeout = recognition_timeout(pcm.len());
         let mut reply = net::DICTATION.post(&url).config().timeout_global(Some(timeout)).build()
             .header("Ocp-Apim-Subscription-Key", self.key)
             .header("Content-Type", format!("multipart/form-data; boundary={boundary}"))
@@ -88,6 +92,15 @@ fn transcript(data: &[u8]) -> Result<String, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognition_allows_one_second_then_scales_with_audio_length() {
+        for seconds in [10, 34, 45] {
+            assert_eq!(recognition_timeout(seconds * RATE), Duration::from_secs(1));
+        }
+        assert_eq!(recognition_timeout(54 * RATE), Duration::from_millis(1200));
+        assert_eq!(recognition_timeout(90 * RATE), Duration::from_secs(2));
+    }
 
     #[test]
     fn only_azure_resources() {

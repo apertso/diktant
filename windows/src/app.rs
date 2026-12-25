@@ -2,7 +2,7 @@
 //! Start capture before restyling UI, insert once into the original field,
 //! otherwise keep the draft for Copy.
 use crate::audio::{self, Capture, Cue};
-use crate::deliver::{self, Clipboard, Field, Focus, Inspector, Paste};
+use crate::deliver::{self, Clipboard, Field, Inspector, Paste, PasteTarget};
 use crate::install;
 use crate::store::{self, wide, Settings};
 use crate::draw::Surface;
@@ -132,13 +132,11 @@ struct Shared { stop: AtomicBool, discard: AtomicBool, stopped_at: Mutex<Option<
 struct Take {
     shared: Arc<Shared>,
     retry: bool,
-    origin: Option<Focus>,
+    target: PasteTarget,
     initial: Receiver<Option<Field>>,
     initial_result: Option<Option<Field>>,
     final_rx: Option<Receiver<Option<Field>>>,
     final_result: Option<Option<Field>>,
-    changed: bool,
-    touched: bool,
     pressed: Option<(Instant, u16)>,
     draft: Option<Draft>,
     deadline: Instant,
@@ -503,8 +501,9 @@ impl App {
         }
         self.playback = None;
         self.take = Some(Take {
-            initial: self.inspector.inspect(origin), shared, retry, origin, initial_result: None, final_rx: None, final_result: None,
-            changed: false, touched: false, pressed: None, draft: None, deadline: Instant::now(), clipboard_deadline: None,
+            initial: self.inspector.inspect(origin, true), shared, retry, target: PasteTarget::new(origin),
+            initial_result: None, final_rx: None, final_result: None,
+            pressed: None, draft: None, deadline: Instant::now(), clipboard_deadline: None,
         });
         self.set_stage(if retry { Stage::Processing } else { Stage::Starting });
         if !retry { unsafe { SetTimer(self.main, T_POLL, 20, None); } }
@@ -550,14 +549,15 @@ impl App {
         }
         let shortcut = KEYS.iter().find(|k| Some(k.0) == self.hotkey.as_deref()).map_or(0, |k| k.2 as u16);
         let t = self.take.as_mut().unwrap();
-        t.touched |= deliver::touched(shortcut);
-        if t.origin.is_some() && t.origin != deliver::focus() { t.changed = true; }
+        if t.target.observe(deliver::focus(), deliver::touched(shortcut)) {
+            t.final_rx = None;
+            t.final_result = None;
+        }
         if t.initial_result.is_none() {
             match t.initial.try_recv() { Ok(r) => t.initial_result = Some(r), Err(TryRecvError::Disconnected) => t.initial_result = Some(None), _ => {} }
         }
         let Some(draft) = t.draft.clone() else { return };
-        if t.origin.is_none() { return self.undelivered("No focused editor at start"); }
-        if t.changed { return self.undelivered("Focus or cursor moved"); }
+        if let Some(reason) = t.target.issue { return self.undelivered(reason); }
         if t.clipboard_deadline.is_some_and(|d| Instant::now() >= d) { return self.undelivered("Clipboard busy"); }
         let now = Instant::now();
         if deliver::modifiers_down() {
@@ -567,7 +567,7 @@ impl App {
             return self.undelivered("Shortcut keys still held");
         }
         // Recheck the field after key release and before each clipboard retry.
-        if t.final_rx.is_none() && t.final_result.is_none() { t.final_rx = Some(self.inspector.inspect(t.origin)); }
+        if t.final_rx.is_none() && t.final_result.is_none() { t.final_rx = Some(self.inspector.inspect(t.target.current, false)); }
         if t.final_result.is_none() {
             if let Some(rx) = &t.final_rx {
                 match rx.try_recv() { Ok(r) => t.final_result = Some(r), Err(TryRecvError::Disconnected) => t.final_result = Some(None), _ => {} }
@@ -577,7 +577,7 @@ impl App {
             if now < t.deadline { return; }
             return self.undelivered("Editor check timed out");
         };
-        let target = match deliver::destination(initial, fin, t.touched) { Ok(field) => field, Err(reason) => return self.undelivered(reason) };
+        let target = match deliver::destination(initial, fin, t.target.touched) { Ok(field) => field, Err(reason) => return self.undelivered(reason) };
         match self.clipboard.insert(&target, &draft.text) {
             Paste::Sent => {
                 unsafe { SetTimer(self.main, T_RESTORE, 600, None); }
@@ -595,7 +595,7 @@ impl App {
 
     fn undelivered(&mut self, reason: &str) {
         let issue = format!("Not inserted · {reason}");
-        self.fail("Not inserted · Copy from Home", Some(issue));
+        self.fail(&format!("{reason} · Copy from Home"), Some(issue));
     }
 
     fn fail(&mut self, message: &str, issue: Option<String>) {
@@ -1784,6 +1784,7 @@ impl App {
                     "issue": e.issue,
                     "timings": e.draft.timings(),
                     "suggestion": e.draft.suggestion(),
+                    "rejected": e.draft.rejected(),
                 })).collect())
             }
             _ => return 0,
