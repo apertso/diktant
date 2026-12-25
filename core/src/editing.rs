@@ -102,6 +102,10 @@ fn numbers(text: &str) -> Vec<String> {
 
 fn words(text: &str) -> usize { text.split_whitespace().count() }
 
+/// Fewest words an edit may keep: half of a draft up to 60 words, a third of
+/// a longer one. Long speech repeats itself more.
+fn fewest_words(source: usize) -> usize { source.div_ceil(if source <= 60 { 2 } else { 3 }) }
+
 /// General checks only. Return a short diagnostic without dictated words.
 pub fn check(source: &str, result: &str, changes: &[(String, String)]) -> Option<&'static str> {
     if result.trim().is_empty() || result.contains('\0') { return Some("empty rewrite"); }
@@ -113,7 +117,7 @@ pub fn check(source: &str, result: &str, changes: &[(String, String)]) -> Option
     if numbers(result).iter().any(|n| !allowed.contains(n)) { return Some("numbers changed"); }
     let retracted: Vec<String> = changes.iter().flat_map(|(old, _)| numbers(old)).collect();
     if numbers(source).iter().any(|n| !retracted.contains(n) && !numbers(result).contains(n)) { return Some("numbers changed"); }
-    if words(result) * 2 < words(source) && changes.is_empty() { return Some("too much removed"); }
+    if words(result) < fewest_words(words(source)) && changes.is_empty() { return Some("too much removed"); }
     None
 }
 
@@ -286,6 +290,29 @@ mod tests {
             assert_eq!(edit.text, result);
         }
         assert_eq!(check("Куда едет поезд? Я хочу знать.", "Поезд.", &[]), Some("too much removed"));
+    }
+
+    #[test]
+    fn long_dictation_may_be_condensed_further() {
+        for (source, fewest) in [(1, 1), (9, 5), (59, 30), (60, 30), (61, 21), (90, 30), (91, 31), (240, 80)] {
+            let draft = "word ".repeat(source);
+            assert_eq!(check(&draft, &"word ".repeat(fewest), &[]), None, "{source}");
+            if fewest > 1 {
+                assert_eq!(check(&draft, &"word ".repeat(fewest - 1), &[]), Some("too much removed"), "{source}");
+            }
+        }
+        for (source, result, lost) in [
+            ("So, about the garden, I was thinking, you know, we have all those beds, and some of them get the sun and some of them, well, they don't really, and there are a lot of things we could plant, a lot of options, but the thing is, could you work out which vegetables would grow best in the shady beds? I mean, just the shady ones, which vegetables would do best there. And please don't order anything yet, just give me the list.",
+             "Could you work out which vegetables would grow best in just the shady garden beds? Some beds get sun and some don't. Please don't order anything yet, just give me the list.",
+             "Please don't order anything yet, just give me the list."),
+            ("Слушай, я вот думал насчёт лодки, ну, которая стоит у причала, там, в общем, много всего накопилось, и краска, и сиденья, и ещё всякие мелочи, но вопрос, наверное, вот в чём: можешь прикинуть, сколько времени займёт ремонт, если делать всё сразу? То есть вообще всё, и краску, и сиденья, и мелочи, сколько это займёт времени. Только пока ничего не начинай, просто прикинь, сколько это займёт, и всё.",
+             "Можешь прикинуть, сколько времени займёт ремонт лодки у причала, если делать всё сразу: и краску, и сиденья, и мелочи? Наверное, это главный вопрос. Только пока ничего не начинай, просто прикинь время.",
+             "Только пока ничего не начинай, просто прикинь время."),
+        ] {
+            assert!(words(source) > 60 && words(result) * 2 < words(source));
+            assert_eq!(check(source, result, &[]), None);
+            assert_eq!(check(source, lost, &[]), Some("too much removed"));
+        }
     }
 
     #[test]
