@@ -13,8 +13,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-/// Default metadata location; CI sets DIKTANT_UPDATE_URL to the repository's latest release.
-pub const METADATA_URL: Option<&str> = option_env!("DIKTANT_UPDATE_URL");
+/// The newest GitHub release, also for local builds. DIKTANT_UPDATE_URL overrides it at build time.
+pub const METADATA_URL: &str = env!("DIKTANT_UPDATE_URL");
 pub const PUBLIC_KEY: &str = env!("DIKTANT_UPDATE_KEY");
 /// Upper bound for any package, well above the CI limits.
 const MAX_PACKAGE: u64 = 64_000_000;
@@ -66,7 +66,8 @@ pub fn evaluate(data: &[u8], signature: &str, public_key: &str, platform: &str, 
 }
 
 pub fn check(platform: &str, url: Option<&str>) -> Result<Option<Update>, CoreError> {
-    let url = url.or(METADATA_URL).filter(|_| !PUBLIC_KEY.is_empty()).ok_or_else(|| fail("Updates are not configured for this build"))?;
+    if PUBLIC_KEY.is_empty() { return Err(fail("Updates are not configured for this build")); }
+    let url = url.unwrap_or(METADATA_URL);
     let agent = crate::net::agent(Duration::from_secs(20));
     let fetch = |u: &str| -> Result<Vec<u8>, CoreError> {
         let mut r = agent.get(u).call().map_err(|e| fail(format!("Update check failed: {e}")))?;

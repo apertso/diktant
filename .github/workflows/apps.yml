@@ -232,6 +232,10 @@ jobs:
         run: |
           swiftc -swift-version 5 macos/Sources/PasteFocus.swift macos/Tests/PasteFocusTests.swift -o "$RUNNER_TEMP/paste-tests"
           "$RUNNER_TEMP/paste-tests"
+      - name: Test updates
+        run: |
+          swiftc -swift-version 5 macos/Sources/Update.swift macos/Tests/UpdateTests.swift -o "$RUNNER_TEMP/update-tests"
+          "$RUNNER_TEMP/update-tests"
       - name: Signing certificate (optional)
         if: env.HAS_CERT == 'true'
         env:

@@ -628,8 +628,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
     }
 
-    /// The core verifies the signed metadata and the archive hash; codesign then
-    /// checks the new app has the same Team ID before it replaces this one.
+    /// The core verifies the signed metadata and the archive hash. Then the new app's
+    /// code signature is checked against this one before it is replaced.
     func installUpdate() {
         guard let u = update, stage == .idle, !updating else { return }
         updating = true
@@ -647,10 +647,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 try run("/usr/bin/ditto", ["-x", "-k", zip.path, dir.path])
                 let new = dir.appendingPathComponent("Diktant.app")
                 let current = Bundle.main.bundleURL
-                guard let team = teamID(current), team == teamID(new) else { throw Failure("Update signature does not match") }
-                try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", new.path])
+                try verifySigner(of: new, replacing: current)
                 let script = "while kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null; do sleep 0.2; done; " +
-                    "rm -rf \"\(current.path).old\" && mv \"\(current.path)\" \"\(current.path).old\" && mv \"\(new.path)\" \"\(current.path)\" && rm -rf \"\(current.path).old\"; open \"\(current.path)\""
+                    swapScript(current: current.path, new: new.path) + "; open \"\(current.path)\""
                 let p = Process()
                 p.executableURL = URL(fileURLWithPath: "/bin/sh")
                 p.arguments = ["-c", script]
@@ -1092,30 +1091,4 @@ final class Preview: TextListener, @unchecked Sendable {
     func onText(text: String) { block(text) }
 }
 
-struct Failure: LocalizedError {
-    let errorDescription: String?
-    init(_ s: String) { errorDescription = s }
-}
-
 func mb(_ bytes: UInt64) -> String { String(format: "%.0f MB", Double(bytes) / 1e6) }
-
-@discardableResult
-func run(_ tool: String, _ args: [String]) throws -> String {
-    let p = Process()
-    let pipe = Pipe()
-    p.executableURL = URL(fileURLWithPath: tool)
-    p.arguments = args
-    p.standardOutput = pipe
-    p.standardError = pipe
-    try p.run()
-    let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-    p.waitUntilExit()
-    if p.terminationStatus != 0 { throw Failure("\(URL(fileURLWithPath: tool).lastPathComponent) failed") }
-    return out
-}
-
-func teamID(_ app: URL) -> String? {
-    guard let out = try? run("/usr/bin/codesign", ["-dv", "--verbose=2", app.path]) else { return nil }
-    return out.split(separator: "\n").first { $0.hasPrefix("TeamIdentifier=") }.map { String($0.dropFirst(15)) }
-        .flatMap { $0 == "not set" ? nil : $0 }
-}
