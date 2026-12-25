@@ -6,8 +6,7 @@ import ApplicationServices
 final class PasteTarget {
     private let pid: pid_t
     private let app: AXUIElement
-    private var window: AXUIElement?
-    private var initial: AXUIElement?
+    private var focus: PasteFocus<AXUIElement>?
     private var touched = false
     private var leftApp = false
     private var input: Any?
@@ -40,8 +39,7 @@ final class PasteTarget {
     func inspect() {
         guard AXIsProcessTrusted() else { return }
         AXUIElementSetMessagingTimeout(app, 0.1)
-        window = Self.element(app, kAXFocusedWindowAttribute)
-        initial = Self.editor(app)
+        focus = PasteFocus(app)
     }
 
     deinit {
@@ -49,36 +47,11 @@ final class PasteTarget {
         if let activation { NSWorkspace.shared.notificationCenter.removeObserver(activation) }
     }
 
-    func canPaste() -> Bool {
-        guard !leftApp, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-              let window, let lastWindow = Self.element(app, kAXFocusedWindowAttribute), CFEqual(window, lastWindow),
-              let last = Self.editor(app) else { return false }
-        if let initial, CFEqual(initial, last) { return true }
-        return input != nil && !touched
-    }
-
-    private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
-        return value
-    }
-
-    private static func element(_ app: AXUIElement, _ name: String) -> AXUIElement? {
-        guard let value = attribute(app, name), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-        return (value as! AXUIElement)
-    }
-
-    private static func editor(_ app: AXUIElement) -> AXUIElement? {
-        guard let field = element(app, kAXFocusedUIElementAttribute) else { return nil }
-        AXUIElementSetMessagingTimeout(field, 0.1)
-        guard (attribute(field, kAXSubroleAttribute) as? String) != kAXSecureTextFieldSubrole,
-              (attribute(field, kAXEnabledAttribute) as? Bool) != false,
-              let role = attribute(field, kAXRoleAttribute) as? String,
-              [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role) else { return nil }
-        for name in [kAXValueAttribute, kAXSelectedTextAttribute] {
-            var writable = DarwinBoolean(false)
-            if AXUIElementIsAttributeSettable(field, name as CFString, &writable) == .success, writable.boolValue { return field }
-        }
-        return nil
+    func pasteIssue() -> String? {
+        guard !leftApp, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return "App changed" }
+        guard let focus else { return "Couldn’t verify focus at start" }
+        if let issue = focus.issue(in: app, canFollow: input != nil && !touched) { return issue }
+        // A busy app can take time to answer accessibility queries.
+        return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid ? nil : "App changed"
     }
 }

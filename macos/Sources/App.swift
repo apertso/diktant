@@ -425,7 +425,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             for t in item.types { if let d = item.data(forType: t) { copy.setData(d, forType: t) } }
             return copy
         } ?? []
-        guard target.canPaste() else { return "Not inserted · Couldn’t verify the text field" }
+        if let issue = target.pasteIssue() { return "Not inserted · \(issue)" }
         board.clearContents()
         board.setString(text, forType: .string)
         board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
