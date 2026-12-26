@@ -100,6 +100,26 @@ fn numbers(text: &str) -> Vec<String> {
     found
 }
 
+/// Split a numbered line such as "2. Lock the door" into its number and text.
+fn list_item(line: &str) -> Option<(usize, &str)> {
+    let line = line.trim_start();
+    let digits = line.len() - line.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let text = line[digits..].strip_prefix(['.', ')'])?;
+    if !text.starts_with(char::is_whitespace) || text.trim().is_empty() { return None; }
+    Some((line[..digits].parse().ok()?, text.trim()))
+}
+
+/// Drop list numbers, which are layout rather than dictated details. Every
+/// list must count up from 1 and have at least two items.
+fn without_list_numbers(text: &str) -> String {
+    let found: Vec<usize> = text.lines().filter_map(list_item).map(|(n, _)| n).collect();
+    let counts_up = found.iter().enumerate().all(|(i, &n)| {
+        if n == 1 { found.get(i + 1) == Some(&2) } else { i > 0 && n == found[i - 1] + 1 }
+    });
+    if !counts_up { return text.to_string(); }
+    text.lines().map(|line| list_item(line).map_or(line, |(_, item)| item)).collect::<Vec<_>>().join("\n")
+}
+
 fn words(text: &str) -> usize { text.split_whitespace().count() }
 
 /// Fewest words an edit may keep: half of a draft up to 60 words, a third of
@@ -114,10 +134,17 @@ pub fn check(source: &str, result: &str, changes: &[(String, String)]) -> Option
     let allowed: Vec<String> = numbers(source).into_iter()
         .chain(changes.iter().filter(|(old, _)| source.contains(old.as_str())).flat_map(|(_, new)| numbers(new)))
         .collect();
-    if numbers(result).iter().any(|n| !allowed.contains(n)) { return Some("numbers changed"); }
     let retracted: Vec<String> = changes.iter().flat_map(|(old, _)| numbers(old)).collect();
-    if numbers(source).iter().any(|n| !retracted.contains(n) && !numbers(result).contains(n)) { return Some("numbers changed"); }
-    if words(result) < fewest_words(words(source)) && changes.is_empty() { return Some("too much removed"); }
+    let required: Vec<String> = numbers(source).into_iter().filter(|n| !retracted.contains(n)).collect();
+    let same_numbers = |text: &str| {
+        let found = numbers(text);
+        found.iter().all(|n| allowed.contains(n)) && required.iter().all(|n| found.contains(n))
+    };
+    let unnumbered = without_list_numbers(result);
+    let Some(body) = [result, unnumbered.as_str()].into_iter().find(|text| same_numbers(text)) else {
+        return Some("numbers changed");
+    };
+    if words(body) < fewest_words(words(source)) && changes.is_empty() { return Some("too much removed"); }
     None
 }
 
@@ -275,6 +302,35 @@ mod tests {
         let changes = vec![("3".to_string(), "4".to_string())];
         assert_eq!(check("Meet at 3, no, at 4.", "Meet at 4.", &changes), None);
         assert_eq!(check("Отправь отчёт до пятницы.", "Отправь отчёт до пятницы.", &[]), None);
+    }
+
+    #[test]
+    fn added_list_numbers_are_layout() {
+        for (source, list) in [
+            ("Before the trip, first pack 4 towels, then water the plants and finally lock 2 windows.",
+             "Before the trip:\n1. Pack 4 towels.\n2. Water the plants.\n3. Lock 2 windows."),
+            ("Во-первых, купи 4 груши. Во-вторых, испеки 2 пирога. И ещё позови соседей.",
+             "1) Купи 4 груши.\n2) Испеки 2 пирога.\n3) Позови соседей."),
+        ] {
+            assert_eq!(check(source, list, &[]), None);
+            for unsafe_list in [list.replace("4 ", "5 "), list.replace("4 ", ""), list.replace(" 2 ", " "),
+                                list.replace("\n2", "\n8"), list.replace("\n3", "\n4"),
+                                list.replace("1. ", "").replace("1) ", "")] {
+                assert_eq!(check(source, &unsafe_list, &[]), Some("numbers changed"), "{unsafe_list}");
+            }
+        }
+        // Spoken digits may become the list numbers themselves.
+        assert_eq!(check("Number 1, sweep the porch. Number 2, feed the cat.", "1. Sweep the porch.\n2. Feed the cat.", &[]), None);
+        // Separate lists may each start at 1. A lone number is not a list.
+        assert_eq!(check("At home sweep and dust. At work file and print.",
+                         "Home:\n1. Sweep.\n2. Dust.\nWork:\n1. File.\n2. Print.", &[]), None);
+        assert_eq!(check("Please sweep the porch.", "1. Please sweep the porch.", &[]), Some("numbers changed"));
+        assert_eq!(check("Add flour and some milk.", "1.5 cups of flour.\n2.5 cups of milk.", &[]), Some("numbers changed"));
+        // Added numbers do not count as kept words.
+        assert_eq!(check("Sweep the porch and then feed the cat.", "1. Sweep.\n2. Feed.", &[]), Some("too much removed"));
+        // Retractions still apply inside a list.
+        let changes = vec![("6 eggs".to_string(), "8 eggs".to_string())];
+        assert_eq!(check("Buy 6 eggs, no, 8 eggs, and then call Grandma.", "1. Buy 8 eggs.\n2. Call Grandma.", &changes), None);
     }
 
     #[test]
