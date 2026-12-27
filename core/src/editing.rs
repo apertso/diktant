@@ -122,9 +122,12 @@ fn without_list_numbers(text: &str) -> String {
 
 fn words(text: &str) -> usize { text.split_whitespace().count() }
 
-/// Fewest words an edit may keep: half of a draft up to 60 words, a third of
-/// a longer one. Long speech repeats itself more.
-fn fewest_words(source: usize) -> usize { source.div_ceil(if source <= 60 { 2 } else { 3 }) }
+/// Require half of a short draft and a third of a long one. Hold the minimum
+/// at 15 words in between so a longer draft never needs fewer words.
+fn fewest_words(source: usize) -> usize {
+    let short_min = source.div_ceil(2).min(15);
+    short_min.max(source.div_ceil(3))
+}
 
 /// General checks only. Return a short diagnostic without dictated words.
 pub fn check(source: &str, result: &str, changes: &[(String, String)]) -> Option<&'static str> {
@@ -349,15 +352,26 @@ mod tests {
     }
 
     #[test]
-    fn long_dictation_may_be_condensed_further() {
-        for (source, fewest) in [(1, 1), (9, 5), (59, 30), (60, 30), (61, 21), (90, 30), (91, 31), (240, 80)] {
+    fn minimum_word_count_scales_with_draft_length() {
+        for (source, fewest) in [(1, 1), (9, 5), (30, 15), (31, 15), (45, 15), (46, 16),
+                                 (53, 18), (60, 20), (61, 21), (90, 30), (91, 31), (240, 80)] {
             let draft = "word ".repeat(source);
             assert_eq!(check(&draft, &"word ".repeat(fewest), &[]), None, "{source}");
             if fewest > 1 {
                 assert_eq!(check(&draft, &"word ".repeat(fewest - 1), &[]), Some("too much removed"), "{source}");
             }
         }
+    }
+
+    #[test]
+    fn wordy_dictation_may_be_condensed_further() {
         for (source, result, lost) in [
+            ("So, what I was thinking about the exhibition is that we don't really need to print any more flyers or posters. What we do need is a small sign by the door, just a simple sign there so that people coming in know which way to go to find this year's art exhibition.",
+             "No more flyers or posters. A small sign by the door should direct visitors to the art exhibition.",
+             "No more flyers or posters."),
+            ("Я вот думаю, что нам, наверное, не стоит заказывать ещё один автобус для экскурсии. Давай лучше сначала выясним, сколько человек поедет, то есть сколько у нас вообще будет пассажиров, и только потом будем решать, нужен нам ещё один автобус или нет.",
+             "Наверное, сначала стоит уточнить число пассажиров и только потом решать, нужен ли ещё один автобус для экскурсии.",
+             "Давай сначала выясним, сколько человек поедет."),
             ("So, about the garden, I was thinking, you know, we have all those beds, and some of them get the sun and some of them, well, they don't really, and there are a lot of things we could plant, a lot of options, but the thing is, could you work out which vegetables would grow best in the shady beds? I mean, just the shady ones, which vegetables would do best there. And please don't order anything yet, just give me the list.",
              "Could you work out which vegetables would grow best in just the shady garden beds? Some beds get sun and some don't. Please don't order anything yet, just give me the list.",
              "Please don't order anything yet, just give me the list."),
@@ -365,9 +379,16 @@ mod tests {
              "Можешь прикинуть, сколько времени займёт ремонт лодки у причала, если делать всё сразу: и краску, и сиденья, и мелочи? Наверное, это главный вопрос. Только пока ничего не начинай, просто прикинь время.",
              "Только пока ничего не начинай, просто прикинь время."),
         ] {
-            assert!(words(source) > 60 && words(result) * 2 < words(source));
-            assert_eq!(check(source, result, &[]), None);
-            assert_eq!(check(source, lost, &[]), Some("too much removed"));
+            assert!(words(result) * 2 < words(source));
+            let edit = checked_edit(source, result.into(), &[]);
+            assert!(edit.changed && edit.issue.is_empty());
+            assert_eq!(edit.text, result);
+            let unchanged = checked_edit(result, result.into(), &[]);
+            assert!(!unchanged.changed && unchanged.issue.is_empty());
+            assert_eq!(unchanged.text, result);
+            let rejected = checked_edit(source, lost.into(), &[]);
+            assert_eq!(rejected.issue, "rewrite rejected · too much removed");
+            assert_eq!(rejected.text, source);
         }
     }
 
