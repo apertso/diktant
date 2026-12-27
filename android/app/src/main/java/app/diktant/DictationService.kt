@@ -68,6 +68,9 @@ class DictationService : AccessibilityService() {
                 addAction(Intent.ACTION_USER_PRESENT)
             }, RECEIVER_NOT_EXPORTED)
             live = this
+            // The user can enable the service in Settings without opening Diktant.
+            getSharedPreferences("floating", MODE_PRIVATE).edit()
+                .putBoolean("used", true).remove("dismissed").apply()
             keepAvailable()
             onConnectionChanged?.invoke()
         }

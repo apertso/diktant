@@ -108,11 +108,19 @@ class MainActivity : Activity() {
         if (ui.tab == 2) ui.settings.refresh()
     }
 
-    private fun floatingEnabled(): Boolean {
+    private fun floatingListed(setting: String): Boolean {
         val service = ComponentName(this, DictationService::class.java)
-        val enabled = Settings.Secure.getString(contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
-        return enabled.split(':').any { ComponentName.unflattenFromString(it) == service }
+        val targets = Settings.Secure.getString(contentResolver, setting).orEmpty()
+        return targets.split(':').any { ComponentName.unflattenFromString(it) == service }
+    }
+
+    private fun floatingEnabled() = floatingListed(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+
+    // The volume-key shortcut can survive even when the service is switched off.
+    private fun volumeShortcut() = try {
+        floatingListed("accessibility_shortcut_target_service")
+    } catch (_: SecurityException) {
+        false
     }
 
     private fun refreshFloating() {
@@ -134,8 +142,6 @@ class MainActivity : Activity() {
      */
     private fun floatingNotice(settled: Boolean = false) {
         val on = DictationService.live != null
-        // Turning the service on again makes a later problem worth reporting.
-        if (on) hints.edit().putBoolean("used", true).remove("dismissed").apply()
         val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         ui.root.removeCallbacks(recheck)
         when {
@@ -146,8 +152,11 @@ class MainActivity : Activity() {
             } else ui.root.postDelayed(recheck, 3000)
             hints.getBoolean("dismissed", false) -> ui.notice("")
             else -> ui.notice(
-                if (hints.getBoolean("used", false)) titled("Floating mic is off", "Accessibility access was turned off, so it can’t appear over other apps.")
-                else titled("Dictate in other apps", "The floating mic needs Accessibility access."),
+                when {
+                    volumeShortcut() -> titled("Floating mic is off", "Use Accessibility or hold both volume buttons.")
+                    hints.getBoolean("used", false) -> titled("Floating mic is off", "Turn Diktant back on in Accessibility.")
+                    else -> titled("Dictate in other apps", "The floating mic needs Accessibility access.")
+                },
                 "Turn on", ui.settings.floating) {
                 hints.edit().putBoolean("dismissed", true).apply()
                 ui.notice("")
@@ -217,21 +226,37 @@ class MainActivity : Activity() {
     private fun floatingSetup() {
         val on = DictationService.live != null
         val disconnected = !on && floatingEnabled()
+        val shortcut = !on && !disconnected && volumeShortcut()
+        val returning = on || disconnected || shortcut || hints.getBoolean("used", false)
         val heading = when {
             on -> "Floating mic is on"
             disconnected -> "Reconnect floating mic"
+            returning -> "Turn the floating mic back on"
             else -> "Dictate in other apps"
         }
-        val instructions = when {
-            on -> "Tap a text field in another app to see the green Diktant button. Tap it to record and tap Stop to insert at the cursor. Drag it to move it. The text also appears in Recent dictations."
-            disconnected -> "Android disconnected the mic. In Accessibility, open Downloaded apps → Diktant · Floating mic. Turn the service off and back on."
-            else -> "In Accessibility, open Downloaded apps or Installed services, choose Diktant · Floating mic and turn on Use service. Then tap a text field in another app.\n\nIf Android says the setting is restricted, open App info → ⋮ → Allow restricted settings, then try again."
+        val instructions = buildString {
+            if (on) {
+                append("In another app, tap a text field, then the green mic. Tap Stop to insert text at the cursor. Drag the mic to move it. Find a copy in Recent dictations.")
+            } else {
+                append("In Accessibility, open Downloaded apps or Installed services and choose Diktant · Floating mic. ")
+                if (disconnected) append("Turn the service off and back on.")
+                else append("Turn on Use service.")
+            }
+            if (!returning) {
+                append(" Then tap a text field in another app.\n\nIf Android says the setting is restricted, open App info → ⋮ → Allow restricted settings, then try again.")
+                return@buildString
+            }
+            if (shortcut) {
+                append("\n\nYou can also hold both volume buttons. If asked to enable the shortcut, confirm and hold again. If a menu opens, choose Diktant.")
+            }
+            if (android.os.Build.MANUFACTURER.equals("Xiaomi", true)) {
+                append("\n\nIf the mic disappears after a restart, check Settings → Apps → Permissions → Background autostart → Diktant.")
+                if (on || disconnected) append(" If it stops in the background, try App info → Power → No restrictions. This can use more battery.")
+            }
         }
-        val tip = if (android.os.Build.MANUFACTURER.equals("Xiaomi", true) && (on || disconnected))
-            "\n\nOn HyperOS, leave Diktant in Recents. If the mic disappears, try App info → Power → No restrictions. This can use more battery." else ""
         android.app.AlertDialog.Builder(this)
             .setTitle(heading)
-            .setMessage(instructions + tip + "\n\nDiktant skips password fields and never taps Send. The floating mic uses your speech settings. With Azure configured and selected, audio goes to Microsoft after Stop.")
+            .setMessage(instructions + "\n\nDiktant skips password fields and never taps Send. The floating mic uses your speech settings. With Azure configured and selected, audio goes to Microsoft after Stop.")
             .setPositiveButton("Accessibility") { _, _ ->
                 try { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                 catch (_: ActivityNotFoundException) { startActivity(Intent(Settings.ACTION_SETTINGS)) }
