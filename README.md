@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="demo.gif"><img src="demo.gif" width="800" alt="Diktant turns “Hola, Ana. We land at six… sorry, seven.” into “Hola, Ana. We land at seven.” and uses a saved spelling for GitHub in an English and French message."></a>
+  <a href="site/public/demo.gif"><img src="site/public/demo.gif" width="800" alt="Diktant turns “Hola, Ana. We land at six… sorry, seven.” into “Hola, Ana. We land at seven.” and uses a saved spelling for GitHub in an English and French message."></a>
 </p>
 
 🎙️ **Dictate and clean up text for free.** No account, subscription or weekly word limit.
@@ -75,3 +75,5 @@ Choose an editor or turn AI editing off in **Settings → Text cleanup**.
 
 > 🎙️ **You say** “Hola, Ana. We land at six… sorry, seven.”<br>
 > ✨ **Diktant writes** “Hola, Ana. We land at seven.”
+
+[Build and run](docs/BUILD.md) · [Architecture](docs/ARCHITECTURE.md) · [Benchmark results](evals/results/README.md)

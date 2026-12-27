@@ -186,7 +186,7 @@ mod tests {
         kind.prepare(&Quiet, &AtomicBool::new(false)).unwrap();
         assert_eq!(kind.status(), State::Ready);
         let model = Arc::new(kind.load().unwrap());
-        let wav = include_bytes!("../../golden/audio/en-question.wav");
+        let wav = include_bytes!("../../evals/fixtures/audio/en-question.wav");
         let pcm = wav[44..]
             .chunks_exact(2)
             .map(|p| i16::from_le_bytes([p[0], p[1]]))

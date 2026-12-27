@@ -1,10 +1,11 @@
 .venv/
+/.claude/settings.local.json
 .bench/
 voice-samples/
 .ruff_cache/
 __pycache__/
 *.py[cod]
 *.wav
-!golden/audio/*.wav
+!evals/fixtures/audio/*.wav
 /target/
 *.db

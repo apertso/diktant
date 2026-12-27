@@ -5,9 +5,9 @@ name: Diktant
 on:
   push:
     branches: [main]
-    paths: ['core/**', 'windows/**', 'macos/**', 'bindgen/**', 'server/**', 'Cargo.*', 'version.json', 'gigaam-v4.json', 'update-key.pub', 'android/**', 'scripts/check-bundle-sizes.mjs', '.github/workflows/apps.yml']
+    paths: ['core/**', 'windows/**', 'macos/**', 'server/**', 'Cargo.*', 'version.json', 'android/**', '.github/scripts/check-bundle-sizes.mjs', '.github/workflows/apps.yml']
   pull_request:
-    paths: ['core/**', 'windows/**', 'macos/**', 'bindgen/**', 'server/**', 'Cargo.*', 'version.json', 'gigaam-v4.json', 'update-key.pub', 'android/**', 'scripts/check-bundle-sizes.mjs', '.github/workflows/apps.yml']
+    paths: ['core/**', 'windows/**', 'macos/**', 'server/**', 'Cargo.*', 'version.json', 'android/**', '.github/scripts/check-bundle-sizes.mjs', '.github/workflows/apps.yml']
   workflow_dispatch:
 
 permissions:
@@ -112,7 +112,7 @@ jobs:
           path: out/diktant-windows/*
           if-no-files-found: error
       - name: Download size
-        run: node scripts/check-bundle-sizes.mjs out windows
+        run: node .github/scripts/check-bundle-sizes.mjs out windows
 
   android:
     runs-on: ubuntu-latest
@@ -149,7 +149,7 @@ jobs:
           path: |
             android/app/src/main/jniLibs/arm64-v8a/libdiktant_core.so
             android/app/src/main/java/uniffi
-          key: android-core-${{ runner.os }}-${{ steps.tools.outputs.rustc }}-${{ env.DIKTANT_UPDATE_URL }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'core/**', 'bindgen/**', 'android/core.ps1', 'version.json', 'gigaam-v4.json', 'update-key.pub') }}
+          key: android-core-${{ runner.os }}-${{ steps.tools.outputs.rustc }}-${{ env.DIKTANT_UPDATE_URL }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'core/**', 'android/core.ps1', 'version.json') }}
       # The runner image has the SDK and normally this NDK too.
       - name: Check the NDK
         if: steps.llama.outputs.cache-hit != 'true' || steps.core.outputs.cache-hit != 'true'
@@ -208,7 +208,7 @@ jobs:
           path: out/diktant-android/*
           if-no-files-found: error
       - name: Download size
-        run: node scripts/check-bundle-sizes.mjs out android
+        run: node .github/scripts/check-bundle-sizes.mjs out android
 
   macos:
     # Intel runners cross-compile for Apple silicon. The arm64 ones often have no capacity.
@@ -271,7 +271,7 @@ jobs:
           path: out/diktant-macos/*
           if-no-files-found: error
       - name: Download size
-        run: node scripts/check-bundle-sizes.mjs out macos
+        run: node .github/scripts/check-bundle-sizes.mjs out macos
 
   release:
     needs: [core, windows, android, macos]

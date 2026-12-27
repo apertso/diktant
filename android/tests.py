@@ -9,8 +9,8 @@ import zipfile
 from device import PKG, ROOT, PROJECT, adb, private, upload
 
 sys.path.insert(0,str(PROJECT))
-from golden import DATA, cases, errors, matches, tokens
-from editing import clean, _murmur_prompt
+from evals.golden import DATA, cases, errors, matches, tokens
+from evals.reference.editing import clean, _murmur_prompt
 
 
 def fixtures():

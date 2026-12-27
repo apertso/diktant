@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 fn main() {
-    let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("..");
-    let version = root.join("version.json");
-    let key = root.join("update-key.pub");
+    let core = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    let version = core.join("../version.json");
+    let key = core.join("assets/update-key.pub");
     println!("cargo:rerun-if-changed={}", version.display());
     println!("cargo:rerun-if-changed={}", key.display());
     println!("cargo:rerun-if-env-changed=DIKTANT_UPDATE_URL");

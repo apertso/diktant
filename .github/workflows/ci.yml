@@ -22,4 +22,4 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - name: Test release bundle limits
-        run: node --test scripts/check-bundle-sizes.test.mjs
+        run: node --test .github/scripts/check-bundle-sizes.test.mjs

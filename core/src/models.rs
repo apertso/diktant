@@ -8,7 +8,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const MANIFEST: &str = include_str!("../../gigaam-v4.json");
+const MANIFEST: &str = include_str!("../assets/gigaam-v4.json");
 const MARKER: &str = "diktant-ready.json";
 
 #[derive(Deserialize)]

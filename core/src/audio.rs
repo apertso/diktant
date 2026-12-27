@@ -109,7 +109,7 @@ mod tests {
     #[test]
     fn short_speech_over_the_start_cue_still_counts() {
         let cue = Cue::Start.pcm();
-        let clips = concat!(env!("CARGO_MANIFEST_DIR"), "/../golden/audio");
+        let clips = concat!(env!("CARGO_MANIFEST_DIR"), "/../evals/fixtures/audio");
         let mut checked = 0;
         for path in std::fs::read_dir(clips).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "wav")) {
             let bytes = std::fs::read(&path).unwrap();
