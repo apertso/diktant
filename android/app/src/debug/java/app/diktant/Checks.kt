@@ -93,8 +93,8 @@ class Checks : Instrumentation() {
             check(History.items.isEmpty())
             checkDelivery()
             checkPunctuation()
-            val missed = History.add(Draft("Text.", "Text.", 1, "Kept draft"), "Cursor moved")
-            check(missed.issue == "Not inserted · Cursor moved · Kept draft")
+            val missed = History.add(Draft("Text.", "Text.", 1, "Kept draft"), "No writable text field in focus")
+            check(missed.issue == "Not inserted · No writable text field in focus · Kept draft")
             check(missed.text == "Text.")
             History.clear()
         }
@@ -197,7 +197,7 @@ class Checks : Instrumentation() {
         }
     }
 
-    // Test the same target binding with a real, local Android editor. No accessibility
+    // Test cursor moves and field changes with local Android editors. No accessibility
     // permission or changes to the user's clipboard or third-party apps are needed.
     private fun floating() {
         val a = startActivitySync(Intent(targetContext,MainActivity::class.java)
@@ -249,29 +249,33 @@ class Checks : Instrumentation() {
             field.requestFocus()
             field.setText("Before  after")
             field.setSelection(7)
-            val connection = checkNotNull(field.onCreateInputConnection(EditorInfo()))
+            var connection = checkNotNull(field.onCreateInputConnection(EditorInfo()))
             val target = DictationTarget()
-            val editor = InputField("test.editor", 1, null, text, 7, 7)
-            fun insert(value: String) = target.finish(value, editor) { check(connection.commitText(it,1)) } == null
-            check(!target.begin(editor))
-            target.focus(editor)
-            check(target.begin(editor) && insert(speech.text))
+            fun insert(value: String) = target.finish(value, true) { check(connection.commitText(it,1)) } == null
+            check(!target.begin(false))
+            check(target.begin(true) && insert(speech.text))
             check(field.text.toString() == "Before " + speech.text + " after")
             check(field.selectionStart == 7 + speech.text.length)
             check(!insert("Duplicate"))
+            check(target.begin(true))
             field.setSelection(7,field.selectionStart)
-            check(target.begin(editor) && insert("замена"))
+            check(insert("замена"))
             check(field.text.toString() == "Before замена after")
-            check(target.begin(editor))
+            check(target.begin(true))
             target.cancel()
             check(!insert("Cancelled"))
-            check(target.begin(editor) && !insert("  "))
-            check(target.begin(editor))
-            target.focus(editor)
-            check(!insert("Late result"))
-            check(target.begin(editor))
-            target.focus(null)
-            check(!insert("Lost focus"))
+            check(target.begin(true) && !insert("  "))
+            check(target.begin(true))
+            val next = EditText(a)
+            a.setContentView(next)
+            next.requestFocus()
+            next.setText("Here: !")
+            next.setSelection(6)
+            connection = checkNotNull(next.onCreateInputConnection(EditorInfo()))
+            check(insert("hello"))
+            check(next.text.toString() == "Here: hello!")
+            check(target.begin(true))
+            check(target.finish("Lost focus", false) { error("No editor") } == "No writable text field in focus")
             check(field.text.toString() == "Before замена after")
             report.put("inserted",speech.text).put("checks","passed")
             a.finish()

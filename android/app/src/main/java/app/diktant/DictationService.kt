@@ -57,8 +57,8 @@ class DictationService : AccessibilityService() {
     private var foreground = false
     private val lockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_SCREEN_OFF) leaveField()
-            else if (intent.action == Intent.ACTION_USER_PRESENT) enterField()
+            if (intent.action == Intent.ACTION_SCREEN_OFF) onLocked()
+            else if (intent.action == Intent.ACTION_USER_PRESENT) updateMic()
         }
     }
 
@@ -74,7 +74,7 @@ class DictationService : AccessibilityService() {
             keepAvailable()
             onConnectionChanged?.invoke()
         }
-        enterField()
+        updateMic()
     }
 
     // Promote only the existing Accessibility binding. Disabling it also removes
@@ -110,44 +110,29 @@ class DictationService : AccessibilityService() {
 
     override fun onCreateInputMethod(): InputMethod = object : InputMethod(this) {
         override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
-            enterField(restarting)
+            updateMic()
         }
-        override fun onFinishInput() { leaveField() }
-        override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int,
-                                       newSelEnd: Int, candidatesStart: Int, candidatesEnd: Int) {
-            if (capture != null && (oldSelStart != newSelStart || oldSelEnd != newSelEnd)) {
-                target.cancel("Cursor moved")
-                if (capture?.stopped == false) {
-                    cancel()
-                    notice("Cursor moved. Dictation cancelled.")
-                }
-            }
+        override fun onFinishInput() {
+            // Keep Stop and Cancel available between editors, including during app switches.
+            if (connected && capture == null) bubble.hide()
         }
     }
 
-    private fun currentField(): InputField? {
-        val info = inputMethod?.currentInputEditorInfo ?: return null
-        if (!unlocked() || !acceptsDictation(info, packageName)) return null
-        return InputField(info.packageName, info.fieldId, info.fieldName, info.inputType,
-            info.initialSelStart, info.initialSelEnd)
+    private fun writable(): Boolean {
+        val method = inputMethod ?: return false
+        val info = method.currentInputEditorInfo ?: return false
+        return method.currentInputStarted && unlocked() && acceptsDictation(info, packageName)
     }
 
-    private fun enterField(restarting: Boolean = false) {
+    private fun updateMic() {
         if (!connected) return
-        val field = currentField() ?: return leaveField()
-        if (target.focus(field, restarting)) return
-        if (capture?.stopped == false) cancel()
-        bubble.show()
-        if (capture != null) {
-            bubble.recording()
-            bubble.finishing()
-        }
+        if (!unlocked()) return onLocked()
+        if (capture != null) return
+        if (writable()) bubble.show() else bubble.hide()
     }
 
-    private fun leaveField() {
-        target.focus(null)
-        if (!connected) return
-        if (capture?.stopped == false) cancel()
+    private fun onLocked() {
+        if (capture?.stopped == false) cancel() else target.cancel()
         bubble.hide()
     }
 
@@ -158,7 +143,7 @@ class DictationService : AccessibilityService() {
     }
 
     private fun tap() {
-        if (!unlocked()) return leaveField()
+        if (!unlocked()) return onLocked()
         capture?.let {
             it.stop()
             bubble.finishing()
@@ -167,7 +152,7 @@ class DictationService : AccessibilityService() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             return problem("Open Diktant and allow microphone access.")
         }
-        if (!target.begin(currentField())) return leaveField()
+        if (!target.begin(writable())) return bubble.hide()
         val current = Sounds.begin(this) ?: return target.cancel()
         capture = current
         bubble.recording()
@@ -199,8 +184,7 @@ class DictationService : AccessibilityService() {
                     error = "Couldn’t transcribe. Please try again."
                     val draft = current.finish(take)
                     active {
-                        capture = null
-                        bubble.idle()
+                        resetMic()
                         if (draft.retryAzure && draft.text.isBlank()) {
                             target.cancel()
                             History.add(draft)
@@ -212,7 +196,7 @@ class DictationService : AccessibilityService() {
                         } else {
                             // Also recovers text when an editor silently ignores commitText.
                             val connection = inputMethod?.currentInputConnection
-                            val issue = target.finish(draft.text, currentField(), connection?.let { live ->
+                            val issue = target.finish(draft.text, writable(), connection?.let { live ->
                                 { text -> live.commitText(text, 1, null) }
                             })
                             History.add(draft, issue)
@@ -230,9 +214,14 @@ class DictationService : AccessibilityService() {
 
     private fun cancel() {
         capture?.cancelled = true
-        capture = null
         target.cancel()
+        resetMic()
+    }
+
+    private fun resetMic() {
+        capture = null
         bubble.idle()
+        if (writable()) bubble.show() else bubble.hide()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -248,8 +237,8 @@ class DictationService : AccessibilityService() {
 
     private fun disconnect() {
         if (!connected) return
-        cancel()
-        leaveField()
+        if (capture != null) cancel()
+        bubble.hide()
         unregisterReceiver(lockReceiver)
         if (foreground) stopForeground(STOP_FOREGROUND_REMOVE)
         foreground = false

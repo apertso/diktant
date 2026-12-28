@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 
 /// Dock and menu bar app with the same window and capsule as Windows. The take pipeline
 /// also matches: capture → shared core segmentation → Azure or offline recognition →
-/// optional editing → dictionary → paste into the app that was in front at Start.
+/// optional editing → dictionary → paste at the active cursor.
 final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     enum Stage { case idle, starting, recording, processing }
     enum Model { case loading, missing(UInt64), failed(String), ready }
@@ -45,7 +45,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private var take: Take?
     // Changes with every take, retry and cancellation, so late results are ignored.
     private var turn = 0
-    private var target: PasteTarget?
     private var started = Date()
     private var pressedAt = Date()
     private var progress = ""
@@ -266,7 +265,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             guard self.engine != nil || login != nil else { return self.problem("Couldn’t read the Azure key from Keychain") }
             self.stopPlayback()
             self.signal?.stop()
-            self.target = PasteTarget(shortcut: self.settings.shortcut)
             let take = Take(engine: self.engine, azure: login, sounds: self.settings.sounds != false)
             self.started = Date()
             do {
@@ -294,7 +292,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             self.keys.escapeActive(true)
             self.stage = .starting
             self.refresh()
-            self.target?.inspect()
+            PasteTarget.warmUp()
         }
     }
 
@@ -340,7 +338,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             let deliveryIssue = deliver(r.text)
             entry.issue = [deliveryIssue ?? "", r.recognition, r.issue].filter { !$0.isEmpty }.joined(separator: " · ")
             add(entry, r.late)
-            if let deliveryIssue { problem(target == nil ? "Text ready · Copy it from Home" : "\(deliveryIssue). Copy it from Home") }
+            if let deliveryIssue { problem(NSApp.isActive ? "Text ready · Copy it from Home" : "\(deliveryIssue). Copy it from Home") }
             else if r.late != nil { notice("Draft inserted · Check Home for edits") }
             else { notice(entry.issue.isEmpty ? "" : "Inserted · \(entry.issue)") }
         }
@@ -411,10 +409,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
     }
 
-    /// Pastes only into the app that was in front at Start. The clipboard is restored afterwards.
+    /// Pastes into the currently focused editor. The clipboard is restored afterwards.
     /// Returns why the text was not inserted.
     private func deliver(_ text: String) -> String? {
-        guard let target else { return "Not inserted · No text field at start" }
+        guard !NSApp.isActive else { return "Not inserted · No writable text field in focus" }
         guard AXIsProcessTrusted() else {
             allowAccessibility()
             return "Not inserted · Accessibility access is off"
@@ -425,7 +423,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             for t in item.types { if let d = item.data(forType: t) { copy.setData(d, forType: t) } }
             return copy
         } ?? []
-        if let issue = target.pasteIssue() { return "Not inserted · \(issue)" }
+        if let issue = PasteFocus.issue(frontmost: PasteTarget.frontmost) { return "Not inserted · \(issue)" }
         board.clearContents()
         board.setString(text, forType: .string)
         board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
@@ -519,7 +517,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private func notice(_ text: String) {
         turn += 1
         take = nil
-        target = nil
         retrying = false
         keys.escapeActive(false)
         stage = .idle

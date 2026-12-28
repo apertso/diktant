@@ -48,49 +48,56 @@ enum PasteFocusTests {
         let app = Node(kAXApplicationRole)
         let window = Node(kAXWindowRole)
         let editor = Node(kAXTextAreaRole, settable: kAXValueAttribute)
+        var active: Node? = app
+        func canPaste() -> Bool { PasteFocus.issue(frontmost: { active }) == nil }
+
+        // There need not be an editor or even a window at recording start.
+        precondition(!canPaste())
         app.window = window
-        // A cold Chromium page exposes its editor asynchronously after the app role query.
         app.field = Node("AXWebArea")
-        let cold = PasteFocus(app)
-        if app.roleQueried { app.field = editor }
-        precondition(cold.issue(in: app, canFollow: true) == nil)
-        precondition(cold.issue(in: app, canFollow: false) != nil)
-
-        let ready = PasteFocus(app)
-        precondition(ready.issue(in: app, canFollow: false) == nil)
-        editor.onWritable = { app.window = Node(kAXWindowRole) }
-        precondition(ready.issue(in: app, canFollow: true) == "Window changed")
-        app.window = window
-        editor.onWritable = { app.field = Node(kAXGroupRole) }
-        precondition(ready.issue(in: app, canFollow: true) == "Text field changed")
-        editor.onWritable = nil
-        app.field = Node(kAXTextFieldRole, settable: kAXSelectedTextAttribute)
-        precondition(ready.issue(in: app, canFollow: false) != nil)
-        precondition(ready.issue(in: app, canFollow: true) == nil)
-
+        precondition(!canPaste() && app.roleQueried)
         app.field = editor
+        precondition(canPaste())
+        app.window = Node(kAXWindowRole)
+        app.field = Node(kAXTextFieldRole, settable: kAXSelectedTextAttribute)
+        precondition(canPaste())
+
+        // Changes while checking writability must trigger a new check.
+        let other = Node(kAXApplicationRole)
+        other.window = Node(kAXWindowRole)
+        other.field = Node(kAXTextFieldRole, settable: kAXValueAttribute)
+        app.field = editor
+        editor.onWritable = { active = other }
+        precondition(canPaste() && other.roleQueried)
+        active = app
+        other.field?.secure = true
+        precondition(!canPaste())
+        active = app
+        editor.onWritable = { app.field = Node(kAXGroupRole, settable: kAXValueAttribute) }
+        precondition(!canPaste())
+        app.field = editor
+        editor.onWritable = { app.window = Node(kAXWindowRole) }
+        precondition(!canPaste())
+        editor.onWritable = nil
+
         editor.enabled = false
-        precondition(ready.issue(in: app, canFollow: true) != nil)
+        precondition(!canPaste())
         editor.enabled = true
         editor.secure = true
-        precondition(ready.issue(in: app, canFollow: true) != nil)
+        precondition(!canPaste())
         editor.secure = false
         editor.settable = nil
-        precondition(ready.issue(in: app, canFollow: true) != nil)
-        app.field = Node(kAXGroupRole, settable: kAXValueAttribute)
-        precondition(ready.issue(in: app, canFollow: true) != nil)
+        precondition(!canPaste())
         app.field = nil
-        precondition(ready.issue(in: app, canFollow: true) != nil)
-
+        precondition(!canPaste())
         editor.settable = kAXValueAttribute
         app.field = editor
-        app.window = Node(kAXWindowRole)
-        precondition(ready.issue(in: app, canFollow: true) != nil)
         app.window = nil
-        precondition(ready.issue(in: app, canFollow: true) != nil)
-        let missing = PasteFocus(app)
+        precondition(!canPaste())
         app.window = window
-        precondition(missing.issue(in: app, canFollow: true) != nil)
+        precondition(canPaste())
+        active = nil
+        precondition(!canPaste())
         print("Paste focus checks passed")
     }
 }

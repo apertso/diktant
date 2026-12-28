@@ -1,8 +1,8 @@
 //! Win32 host: tray, floating bar, Home window, hotkeys and the take lifecycle.
-//! Start capture before restyling UI, insert once into the original field,
+//! Start capture before restyling UI, insert once at the active cursor,
 //! otherwise keep the draft for Copy.
 use crate::audio::{self, Capture, Cue};
-use crate::deliver::{self, Clipboard, Field, Inspector, Paste, PasteTarget};
+use crate::deliver::{self, Clipboard, Inspector, Paste, PasteTarget, Read};
 use crate::install;
 use crate::store::{self, wide, Settings};
 use crate::draw::Surface;
@@ -20,7 +20,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::*;
@@ -133,10 +133,6 @@ struct Take {
     shared: Arc<Shared>,
     retry: bool,
     target: PasteTarget,
-    initial: Receiver<Option<Field>>,
-    initial_result: Option<Option<Field>>,
-    final_rx: Option<Receiver<Option<Field>>>,
-    final_result: Option<Option<Field>>,
     pressed: Option<(Instant, u16)>,
     draft: Option<Draft>,
     deadline: Instant,
@@ -480,9 +476,6 @@ impl App {
 
     fn begin(&mut self, retry: bool) {
         if self.stage != Stage::Idle || self.take.is_some() { return; }
-        let origin = if retry { None } else { deliver::focus() };
-        // Forget keys pressed before this dictation.
-        deliver::touched(0);
         let shared = Arc::new(Shared::default());
         let input = if retry {
             let Some(audio) = self.failed_audio.as_ref().filter(|_| self.settings.use_azure) else { return };
@@ -501,12 +494,14 @@ impl App {
         }
         self.playback = None;
         self.take = Some(Take {
-            initial: self.inspector.inspect(origin, true), shared, retry, target: PasteTarget::new(origin),
-            initial_result: None, final_rx: None, final_result: None,
+            shared, retry, target: PasteTarget::default(),
             pressed: None, draft: None, deadline: Instant::now(), clipboard_deadline: None,
         });
         self.set_stage(if retry { Stage::Processing } else { Stage::Starting });
-        if !retry { unsafe { SetTimer(self.main, T_POLL, 20, None); } }
+        if !retry {
+            self.inspector.warm_up();
+            unsafe { SetTimer(self.main, T_POLL, 20, None); }
+        }
     }
 
     fn request_stop(&mut self) {
@@ -547,47 +542,37 @@ impl App {
                 if start.elapsed() >= Duration::from_millis(360) { self.request_stop(); return; }
             }
         }
-        let shortcut = KEYS.iter().find(|k| Some(k.0) == self.hotkey.as_deref()).map_or(0, |k| k.2 as u16);
-        let t = self.take.as_mut().unwrap();
-        if t.target.observe(deliver::focus(), deliver::touched(shortcut)) {
-            t.final_rx = None;
-            t.final_result = None;
-        }
-        if t.initial_result.is_none() {
-            match t.initial.try_recv() { Ok(r) => t.initial_result = Some(r), Err(TryRecvError::Disconnected) => t.initial_result = Some(None), _ => {} }
-        }
-        let Some(draft) = t.draft.clone() else { return };
-        if let Some(reason) = t.target.issue { return self.undelivered(reason); }
-        if t.clipboard_deadline.is_some_and(|d| Instant::now() >= d) { return self.undelivered("Clipboard busy"); }
+        let Some(draft) = &t.draft else { return };
         let now = Instant::now();
+        if t.clipboard_deadline.is_some_and(|d| now >= d) { return self.undelivered("Clipboard busy"); }
         if deliver::modifiers_down() {
-            t.final_rx = None;
-            t.final_result = None;
+            t.target = PasteTarget::default();
             if now < t.deadline { return; }
             return self.undelivered("Shortcut keys still held");
         }
-        // Recheck the field after key release and before each clipboard retry.
-        if t.final_rx.is_none() && t.final_result.is_none() { t.final_rx = Some(self.inspector.inspect(t.target.current, false)); }
-        if t.final_result.is_none() {
-            if let Some(rx) = &t.final_rx {
-                match rx.try_recv() { Ok(r) => t.final_result = Some(r), Err(TryRecvError::Disconnected) => t.final_result = Some(None), _ => {} }
-            }
+        let current = deliver::focus();
+        if now >= t.deadline {
+            return self.undelivered(if current.is_some() { "Editor check timed out" } else { "No writable text field in focus" });
         }
-        let (Some(initial), Some(fin)) = (t.initial_result.clone(), t.final_result.clone()) else {
-            if now < t.deadline { return; }
-            return self.undelivered("Editor check timed out");
+        let target = match t.target.poll(&self.inspector, current) {
+            Read::Pending => return,
+            Read::No => return self.undelivered("No verified writable text field in focus"),
+            Read::Field(field) => field,
         };
-        let target = match deliver::destination(initial, fin, t.target.touched) { Ok(field) => field, Err(reason) => return self.undelivered(reason) };
-        match self.clipboard.insert(&target, &draft.text) {
+        let paste = self.clipboard.insert(&target, &draft.text);
+        // A pre-send focus change can also leave a busy clipboard to restore.
+        if self.clipboard.busy() && !matches!(paste, Paste::Busy) {
+            let delay = if matches!(paste, Paste::Sent) { 600 } else { 100 };
+            unsafe { SetTimer(self.main, T_RESTORE, delay, None); }
+        }
+        match paste {
             Paste::Sent => {
-                unsafe { SetTimer(self.main, T_RESTORE, 600, None); }
-                self.done(&draft.paste_notice(), None);
+                let notice = draft.paste_notice();
+                self.done(&notice, None);
             }
+            Paste::Recheck => {}
             Paste::Busy => {
-                let t = self.take.as_mut().unwrap();
                 if t.clipboard_deadline.is_none() { t.clipboard_deadline = Some((now + Duration::from_millis(200)).min(t.deadline)); }
-                t.final_rx = None;
-                t.final_result = None;
             }
             Paste::Failed => self.undelivered("Could not prepare or send paste"),
         }

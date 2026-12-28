@@ -28,37 +28,30 @@ extension AXUIElement: PasteElement {
     }
 }
 
-struct PasteFocus<Element: PasteElement> {
-    private let window: Element?
-    private let initial: Element?
-
-    init(_ app: Element) {
-        // Chromium starts exposing web content when an assistive client asks for the
-        // application's role. Do this at Start so the tree can load while recording.
-        _ = app.attribute(kAXRoleAttribute)
-        window = app.element(kAXFocusedWindowAttribute)
-        initial = Self.editor(app)
+enum PasteFocus {
+    static func issue<Element: PasteElement>(frontmost: () -> Element?) -> String? {
+        // Focus may move while an app answers accessibility queries. Recheck
+        // the new editor before sending the single paste shortcut.
+        for _ in 0..<3 {
+            guard let app = frontmost() else { break }
+            _ = app.attribute(kAXRoleAttribute)
+            guard let window = app.element(kAXFocusedWindowAttribute),
+                  let field = app.element(kAXFocusedUIElementAttribute) else { continue }
+            let writable = isWritable(field)
+            guard field == app.element(kAXFocusedUIElementAttribute),
+                  window == app.element(kAXFocusedWindowAttribute),
+                  app == frontmost() else { continue }
+            if writable { return nil }
+            break
+        }
+        return "No writable text field in focus"
     }
 
-    func issue(in app: Element, canFollow: Bool) -> String? {
-        guard let window, let current = app.element(kAXFocusedWindowAttribute) else { return "Couldn’t verify the window" }
-        guard window == current else { return "Window changed" }
-        guard let last = Self.editor(app) else { return "No writable text field in focus" }
-        guard initial == last || canFollow else { return "Text field changed" }
-        // An app can change focus while answering the writability queries.
-        // Never follow a second change without checking the new editor.
-        guard app.element(kAXFocusedUIElementAttribute) == last else { return "Text field changed" }
-        guard let finalWindow = app.element(kAXFocusedWindowAttribute) else { return "Couldn’t verify the window" }
-        return finalWindow == window ? nil : "Window changed"
-    }
-
-    private static func editor(_ app: Element) -> Element? {
-        guard let field = app.element(kAXFocusedUIElementAttribute),
-              (field.attribute(kAXSubroleAttribute) as? String) != kAXSecureTextFieldSubrole,
+    private static func isWritable<Element: PasteElement>(_ field: Element) -> Bool {
+        guard (field.attribute(kAXSubroleAttribute) as? String) != kAXSecureTextFieldSubrole,
               (field.attribute(kAXEnabledAttribute) as? Bool) != false,
               let role = field.attribute(kAXRoleAttribute) as? String,
-              [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role),
-              field.writable(kAXValueAttribute) || field.writable(kAXSelectedTextAttribute) else { return nil }
-        return field
+              [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role) else { return false }
+        return field.writable(kAXValueAttribute) || field.writable(kAXSelectedTextAttribute)
     }
 }

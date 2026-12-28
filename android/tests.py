@@ -113,7 +113,7 @@ def check(suite, r):
     elif suite=="floating":
         target = next(c["expected"] for c in cases("audio") if c["id"]=="en-recipient")
         failed += int(r["checks"] != "passed" or not matches(target,r["inserted"]))
-        print("Android editor insertion, selection, cancellation, stale target and passwords:", r["checks"])
+        print("Android editor insertion, selection, cancellation, focus changes and passwords:", r["checks"])
     elif suite=="ui":
         targets = {c["id"]:c["expected"] for c in cases("audio")}
         assert matches(targets["en-recipient"], r["first"])
