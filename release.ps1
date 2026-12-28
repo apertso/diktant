@@ -13,6 +13,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $versionFile = Join-Path $PSScriptRoot 'version.json'
 $siteFile = Join-Path $PSScriptRoot 'site/public/index.html'
+$siteUrl = 'https://diktant.apertso.com/'
 
 function Stop-Release($message) { Write-Host $message -ForegroundColor Red; exit 1 }
 function Assert-Ok($message) { if ($LASTEXITCODE) { Stop-Release $message } }
@@ -34,7 +35,19 @@ function Update-Site($v) {
     }
     git push --quiet origin main
     Assert-Ok 'The release is published, but the website links were not pushed. Run: git push origin main'
-    Write-Host "Diktant $v is released and the website links in the repository are updated." -ForegroundColor Green
+    Write-Host 'Waiting for the website to update.'
+    $ProgressPreference = 'SilentlyContinue'
+    for ($i = 0; $i -lt 30; $i++) {
+        if ($i) { Start-Sleep -Seconds 10 }
+        # The query avoids a cached copy.
+        try { $page = (Invoke-WebRequest "$siteUrl`?release=$v-$i" -UseBasicParsing -TimeoutSec 20).Content } catch { $page = '' }
+        if ($page.Contains("/download/v$v/")) {
+            Write-Host "Diktant $v is released and the website offers it." -ForegroundColor Green
+            return
+        }
+    }
+    Stop-Release "Diktant $v is published, but the website does not offer it yet. See: gh run list --workflow site.yml
+Retry with: gh workflow run site.yml"
 }
 
 if ((git branch --show-current) -ne 'main') { Stop-Release 'Switch to main first.' }
