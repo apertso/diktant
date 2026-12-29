@@ -205,6 +205,12 @@ mod tests {
             ("Вы уже в пути?", "Вы уже в пути?"),
             ("I asked if the room was available.", "I asked if the room was available."),
             ("Проверь, пожалуйста, осталась ли мука.", "Проверь, пожалуйста, осталась ли мука."),
+            ("Hi, Jamie. Thanks for the invitation. I can join the workshop on Friday. Could you send me the address?",
+             "Hi Jamie,\n\nThanks for the invitation. I can join the workshop on Friday. Could you send me the address?"),
+            ("Здравствуйте, Анна! Получил счёт за ноябрь. Не могли бы вы отправить акт до пятницы?",
+             "Здравствуйте, Анна!\n\nПолучил счёт за ноябрь. Не могли бы вы отправить акт до пятницы?"),
+            ("Hey Ben, did we win?", "Hey Ben, did we win?"),
+            ("Привет, Лена! Как дела?", "Привет, Лена! Как дела?"),
         ];
         let mut failures = 0;
         for (input, expected) in cases {
